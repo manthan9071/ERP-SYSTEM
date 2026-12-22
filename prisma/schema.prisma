@@ -1,0 +1,520 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// 1. Companies
+model Company {
+  id           String   @id @default(uuid()) @db.Uuid
+  code         String   @unique @db.VarChar(24)
+  name         String   @db.VarChar(160)
+  gstin        String?  @db.VarChar(20)
+  pan          String?  @db.VarChar(15)
+  city         String?  @db.VarChar(80)
+  state        String?  @db.VarChar(80)
+  baseCurrency String   @default("INR") @map("base_currency") @db.VarChar(8)
+  status       String   @default("Active") @db.VarChar(20)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  firms             Firm[]
+  userAccess        UserCompanyAccess[]
+  googleDataSources GoogleDataSource[]
+  worksheets        Worksheet[]
+  columnMappings    ColumnMapping[]
+  syncJobs          SyncJob[]
+  syncLogs          SyncLog[]
+  sourceRecords     SourceRecord[]
+  parties           Party[]
+  purchaseBills     PurchaseBill[]
+  salesBills        SalesBill[]
+  payments          Payment[]
+  productionEntries ProductionEntry[]
+  employees         Employee[]
+  payrollEntries    PayrollEntry[]
+  auditLogs         AuditLog[]
+
+  @@map("companies")
+}
+
+// 2. Firms
+model Firm {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  code      String   @unique @db.VarChar(24)
+  name      String   @db.VarChar(160)
+  firmType  String   @map("firm_type") @db.VarChar(50)
+  gstin     String?  @db.VarChar(20)
+  location  String?  @db.VarChar(120)
+  status    String   @default("Active") @db.VarChar(20)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  googleDataSources GoogleDataSource[]
+  purchaseBills     PurchaseBill[]
+  salesBills        SalesBill[]
+  productionEntries ProductionEntry[]
+  employees         Employee[]
+
+  @@index([companyId])
+  @@map("firms")
+}
+
+// 3. Financial Years
+model FinancialYear {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique @db.VarChar(16) // e.g., 2026-27
+  label     String   @db.VarChar(40) // e.g., FY 2026-27
+  startDate DateTime @map("start_date") @db.Date
+  endDate   DateTime @map("end_date") @db.Date
+  isDefault Boolean  @default(false) @map("is_default")
+  status    String   @default("Active") @db.VarChar(20)
+
+  purchaseBills     PurchaseBill[]
+  salesBills        SalesBill[]
+  productionEntries ProductionEntry[]
+  payrollEntries    PayrollEntry[]
+
+  @@map("financial_years")
+}
+
+// 4. Users
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  name         String    @db.VarChar(120)
+  email        String    @unique @db.VarChar(160)
+  passwordHash String    @map("password_hash") @db.VarChar(255)
+  roleId       String    @map("role_id") @db.Uuid
+  status       String    @default("Active") @db.VarChar(20)
+  lastActiveAt DateTime? @map("last_active_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  role          Role                @relation(fields: [roleId], references: [id])
+  companyAccess UserCompanyAccess[]
+  savedReports  SavedReport[]
+  auditLogs     AuditLog[]
+
+  @@map("users")
+}
+
+// 5. Roles
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique @db.VarChar(60)
+  description String?  @db.VarChar(255)
+  isSystem    Boolean  @default(false) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  users       User[]
+  permissions Permission[]
+
+  @@map("roles")
+}
+
+// 6. Permissions
+model Permission {
+  id       String @id @default(uuid()) @db.Uuid
+  roleId   String @map("role_id") @db.Uuid
+  resource String @db.VarChar(60) // dashboard, analytics, sheets, mapping, users, companies, reports, settings
+  action   String @db.VarChar(30) // read, write, sync, export, admin
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, resource, action])
+  @@map("permissions")
+}
+
+// 7. User Company Access
+model UserCompanyAccess {
+  id        String @id @default(uuid()) @db.Uuid
+  userId    String @map("user_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  access    String @default("read") @db.VarChar(20) // read, write, admin
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, companyId])
+  @@map("user_company_access")
+}
+
+// 8. Google Data Sources
+model GoogleDataSource {
+  id                   String    @id @default(uuid()) @db.Uuid
+  companyId            String    @map("company_id") @db.Uuid
+  firmId               String?   @map("firm_id") @db.Uuid
+  googleAccount        String    @map("google_account") @db.VarChar(160)
+  authMethod           String    @default("service_account") @map("auth_method") @db.VarChar(30) // oauth2, service_account, public_csv
+  encryptedCredentials String?   @map("encrypted_credentials") @db.Text
+  spreadsheetId        String    @map("spreadsheet_id") @db.VarChar(120)
+  spreadsheetName      String    @map("spreadsheet_name") @db.VarChar(200)
+  spreadsheetUrl       String    @map("spreadsheet_url") @db.Text
+  dataCategory         String    @map("data_category") @db.VarChar(40) // Purchase, Sales, Payments, Production, Payroll
+  syncIntervalMinutes  Int       @default(10) @map("sync_interval_minutes")
+  autoSync             Boolean   @default(true) @map("auto_sync")
+  status               String    @default("Connected") @db.VarChar(24) // Connected, Syncing, Failed, Paused
+  lastSyncAt           DateTime? @map("last_sync_at")
+  nextSyncAt           DateTime? @map("next_sync_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  firm          Firm?          @relation(fields: [firmId], references: [id], onDelete: SetNull)
+  worksheets    Worksheet[]
+  syncJobs      SyncJob[]
+  syncLogs      SyncLog[]
+  sourceRecords SourceRecord[]
+
+  @@index([companyId])
+  @@map("google_data_sources")
+}
+
+// 9. Worksheets
+model Worksheet {
+  id                String   @id @default(uuid()) @db.Uuid
+  dataSourceId      String   @map("data_source_id") @db.Uuid
+  companyId         String   @map("company_id") @db.Uuid
+  sheetGid          String?  @map("sheet_gid") @db.VarChar(40)
+  name              String   @db.VarChar(140)
+  dataCategory      String   @map("data_category") @db.VarChar(40)
+  isSelected        Boolean  @default(true) @map("is_selected")
+  headerRowIndex    Int      @default(1) @map("header_row_index")
+  detectedColumns   Json     @default("[]") @map("detected_columns")
+  compositeKeyCols  Json     @default("[]") @map("composite_key_cols")
+  rowCount          Int      @default(0) @map("row_count")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  dataSource     GoogleDataSource @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+  company        Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  columnMappings ColumnMapping[]
+  sourceRecords  SourceRecord[]
+
+  @@unique([dataSourceId, name])
+  @@index([companyId])
+  @@map("worksheets")
+}
+
+// 10. Column Mappings
+model ColumnMapping {
+  id           String   @id @default(uuid()) @db.Uuid
+  worksheetId  String   @map("worksheet_id") @db.Uuid
+  companyId    String   @map("company_id") @db.Uuid
+  sourceColumn String   @map("source_column") @db.VarChar(160)
+  targetField  String?  @map("target_field") @db.VarChar(80) // null when ignored
+  dataType     String   @default("string") @map("data_type") @db.VarChar(30) // string, number, currency, date, boolean
+  isIgnored    Boolean  @default(false) @map("is_ignored")
+  isRequired   Boolean  @default(false) @map("is_required")
+  transform    String?  @db.VarChar(60)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  worksheet Worksheet @relation(fields: [worksheetId], references: [id], onDelete: Cascade)
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([worksheetId, sourceColumn])
+  @@index([companyId])
+  @@map("column_mappings")
+}
+
+// 11. Sync Jobs
+model SyncJob {
+  id             String    @id @default(uuid()) @db.Uuid
+  dataSourceId   String    @map("data_source_id") @db.Uuid
+  companyId      String    @map("company_id") @db.Uuid
+  bullJobId      String?   @map("bull_job_id") @db.VarChar(120)
+  jobType        String    @default("incremental") @map("job_type") @db.VarChar(30) // full, incremental, manual
+  status         String    @default("Queued") @db.VarChar(24) // Queued, Running, Completed, Failed, Retrying
+  attempt        Int       @default(1)
+  maxAttempts    Int       @default(3) @map("max_attempts")
+  triggeredBy    String    @default("Scheduler") @map("triggered_by") @db.VarChar(80)
+  recordsTotal   Int       @default(0) @map("records_total")
+  recordsNew     Int       @default(0) @map("records_new")
+  recordsUpdated Int       @default(0) @map("records_updated")
+  recordsDeleted Int       @default(0) @map("records_deleted")
+  recordsFailed  Int       @default(0) @map("records_failed")
+  startedAt      DateTime? @map("started_at")
+  completedAt    DateTime? @map("completed_at")
+  errorMessage   String?   @map("error_message") @db.Text
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  dataSource GoogleDataSource @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+  company    Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  logs       SyncLog[]
+
+  @@index([companyId, status])
+  @@map("sync_jobs")
+}
+
+// 12. Sync Logs
+model SyncLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  syncJobId    String   @map("sync_job_id") @db.Uuid
+  dataSourceId String   @map("data_source_id") @db.Uuid
+  companyId    String   @map("company_id") @db.Uuid
+  level        String   @default("INFO") @db.VarChar(16) // INFO, WARN, ERROR
+  rowNumber    Int?     @map("row_number")
+  sourceKey    String?  @map("source_key") @db.VarChar(160)
+  message      String   @db.Text
+  rawPayload   Json?    @map("raw_payload")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  syncJob    SyncJob          @relation(fields: [syncJobId], references: [id], onDelete: Cascade)
+  dataSource GoogleDataSource @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+  company    Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([syncJobId])
+  @@index([companyId])
+  @@map("sync_logs")
+}
+
+// 13. Source Records (Change Detection, Row Hash & Soft Deletion)
+model SourceRecord {
+  id            String   @id @default(uuid()) @db.Uuid
+  dataSourceId  String   @map("data_source_id") @db.Uuid
+  worksheetId   String   @map("worksheet_id") @db.Uuid
+  companyId     String   @map("company_id") @db.Uuid
+  sourceRowId   String   @map("source_row_id") @db.VarChar(180) // Stable ID or composite key
+  rowNumber     Int      @map("row_number")
+  rowHash       String   @map("row_hash") @db.VarChar(64) // SHA-256 hash
+  rawData       Json     @map("raw_data")
+  targetTable   String   @map("target_table") @db.VarChar(40)
+  targetRecordId String? @map("target_record_id") @db.Uuid
+  status        String   @default("active") @db.VarChar(20) // active, deleted
+  lastSeenAt    DateTime @default(now()) @map("last_seen_at")
+
+  dataSource GoogleDataSource @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+  worksheet  Worksheet        @relation(fields: [worksheetId], references: [id], onDelete: Cascade)
+  company    Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([worksheetId, sourceRowId])
+  @@index([companyId, status])
+  @@map("source_records")
+}
+
+// 14. Parties
+model Party {
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @map("company_id") @db.Uuid
+  name         String   @db.VarChar(160)
+  partyType    String   @default("Both") @map("party_type") @db.VarChar(30) // Customer, Supplier, Both
+  gstin        String?  @db.VarChar(20)
+  city         String?  @db.VarChar(80)
+  creditDays   Int      @default(45) @map("credit_days")
+  interestRate Decimal  @default(15.0) @map("interest_rate") @db.Decimal(5, 2)
+  contactPhone String?  @map("contact_phone") @db.VarChar(30)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  purchaseBills PurchaseBill[]
+  salesBills    SalesBill[]
+  payments      Payment[]
+
+  @@unique([companyId, name])
+  @@index([companyId])
+  @@map("parties")
+}
+
+// 15. Purchase Bills
+model PurchaseBill {
+  id              String    @id @default(uuid()) @db.Uuid
+  companyId       String    @map("company_id") @db.Uuid
+  firmId          String?   @map("firm_id") @db.Uuid
+  financialYearId String?   @map("financial_year_id") @db.Uuid
+  partyId         String?   @map("party_id") @db.Uuid
+  billNumber      String    @map("bill_number") @db.VarChar(80)
+  billDate        DateTime  @map("bill_date") @db.Date
+  dueDate         DateTime? @map("due_date") @db.Date
+  partyName       String    @map("party_name") @db.VarChar(160)
+  qualityName     String    @default("Standard Yarn/Grey") @map("quality_name") @db.VarChar(140)
+  quantity        Decimal   @default(0) @db.Decimal(14, 2)
+  unit            String    @default("Mtrs") @db.VarChar(20)
+  rate            Decimal   @default(0) @db.Decimal(12, 2)
+  taxableAmount   Decimal   @default(0) @map("taxable_amount") @db.Decimal(15, 2)
+  gstAmount       Decimal   @default(0) @map("gst_amount") @db.Decimal(15, 2)
+  totalAmount     Decimal   @default(0) @map("total_amount") @db.Decimal(15, 2)
+  paidAmount      Decimal   @default(0) @map("paid_amount") @db.Decimal(15, 2)
+  pendingAmount   Decimal   @default(0) @map("pending_amount") @db.Decimal(15, 2)
+  status          String    @default("Pending") @db.VarChar(24)
+  sourceRowKey    String?   @map("source_row_key") @db.VarChar(180)
+  isDeleted       Boolean   @default(false) @map("is_deleted")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  firm          Firm?          @relation(fields: [firmId], references: [id], onDelete: SetNull)
+  financialYear FinancialYear? @relation(fields: [financialYearId], references: [id], onDelete: SetNull)
+  party         Party?         @relation(fields: [partyId], references: [id], onDelete: SetNull)
+  payments      Payment[]
+
+  @@index([companyId, billDate])
+  @@map("purchase_bills")
+}
+
+// 16. Sales Bills
+model SalesBill {
+  id              String    @id @default(uuid()) @db.Uuid
+  companyId       String    @map("company_id") @db.Uuid
+  firmId          String?   @map("firm_id") @db.Uuid
+  financialYearId String?   @map("financial_year_id") @db.Uuid
+  partyId         String?   @map("party_id") @db.Uuid
+  billNumber      String    @map("bill_number") @db.VarChar(80)
+  billDate        DateTime  @map("bill_date") @db.Date
+  dueDate         DateTime? @map("due_date") @db.Date
+  partyName       String    @map("party_name") @db.VarChar(160)
+  qualityName     String    @default("Standard Fabric") @map("quality_name") @db.VarChar(140)
+  quantity        Decimal   @default(0) @db.Decimal(14, 2)
+  unit            String    @default("Mtrs") @db.VarChar(20)
+  rate            Decimal   @default(0) @db.Decimal(12, 2)
+  taxableAmount   Decimal   @default(0) @map("taxable_amount") @db.Decimal(15, 2)
+  gstAmount       Decimal   @default(0) @map("gst_amount") @db.Decimal(15, 2)
+  totalAmount     Decimal   @default(0) @map("total_amount") @db.Decimal(15, 2)
+  receivedAmount  Decimal   @default(0) @map("received_amount") @db.Decimal(15, 2)
+  pendingAmount   Decimal   @default(0) @map("pending_amount") @db.Decimal(15, 2)
+  status          String    @default("Pending") @db.VarChar(24)
+  sourceRowKey    String?   @map("source_row_key") @db.VarChar(180)
+  isDeleted       Boolean   @default(false) @map("is_deleted")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  firm          Firm?          @relation(fields: [firmId], references: [id], onDelete: SetNull)
+  financialYear FinancialYear? @relation(fields: [financialYearId], references: [id], onDelete: SetNull)
+  party         Party?         @relation(fields: [partyId], references: [id], onDelete: SetNull)
+  payments      Payment[]
+
+  @@index([companyId, billDate])
+  @@map("sales_bills")
+}
+
+// 17. Payments
+model Payment {
+  id             String   @id @default(uuid()) @db.Uuid
+  companyId      String   @map("company_id") @db.Uuid
+  partyId        String?  @map("party_id") @db.Uuid
+  purchaseBillId String?  @map("purchase_bill_id") @db.Uuid
+  salesBillId    String?  @map("sales_bill_id") @db.Uuid
+  paymentDate    DateTime @map("payment_date") @db.Date
+  paymentType    String   @map("payment_type") @db.VarChar(20) // Receipt, Payout
+  amount         Decimal  @db.Decimal(15, 2)
+  paymentMode    String   @default("NEFT/RTGS") @map("payment_mode") @db.VarChar(40)
+  referenceNo    String?  @map("reference_no") @db.VarChar(80)
+  sourceRowKey   String?  @map("source_row_key") @db.VarChar(180)
+  isDeleted      Boolean  @default(false) @map("is_deleted")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  company      Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  party        Party?        @relation(fields: [partyId], references: [id], onDelete: SetNull)
+  purchaseBill PurchaseBill? @relation(fields: [purchaseBillId], references: [id], onDelete: SetNull)
+  salesBill    SalesBill?    @relation(fields: [salesBillId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, paymentDate])
+  @@map("payments")
+}
+
+// 18. Production Entries
+model ProductionEntry {
+  id              String   @id @default(uuid()) @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  firmId          String?  @map("firm_id") @db.Uuid
+  financialYearId String?  @map("financial_year_id") @db.Uuid
+  logDate         DateTime @map("log_date") @db.Date
+  machineCode     String   @map("machine_code") @db.VarChar(40)
+  machineType     String   @default("Loom") @map("machine_type") @db.VarChar(60)
+  qualityName     String   @map("quality_name") @db.VarChar(140)
+  targetQty       Decimal  @default(0) @map("target_qty") @db.Decimal(14, 2)
+  actualQty       Decimal  @default(0) @map("actual_qty") @db.Decimal(14, 2)
+  unit            String   @default("Mtrs") @db.VarChar(20)
+  efficiencyPct   Decimal  @default(0) @map("efficiency_pct") @db.Decimal(5, 2)
+  shift           String   @default("Day/Night") @db.VarChar(20)
+  sourceRowKey    String?  @map("source_row_key") @db.VarChar(180)
+  isDeleted       Boolean  @default(false) @map("is_deleted")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  firm          Firm?          @relation(fields: [firmId], references: [id], onDelete: SetNull)
+  financialYear FinancialYear? @relation(fields: [financialYearId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, logDate])
+  @@map("production_entries")
+}
+
+// 19. Employees
+model Employee {
+  id         String    @id @default(uuid()) @db.Uuid
+  companyId  String    @map("company_id") @db.Uuid
+  firmId     String?   @map("firm_id") @db.Uuid
+  empCode    String    @map("emp_code") @db.VarChar(30)
+  name       String    @db.VarChar(120)
+  department String    @db.VarChar(60)
+  designation String?  @db.VarChar(80)
+  baseSalary Decimal   @default(0) @map("base_salary") @db.Decimal(12, 2)
+  status     String    @default("Active") @db.VarChar(20)
+  joinedDate DateTime? @map("joined_date") @db.Date
+
+  company        Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  firm           Firm?          @relation(fields: [firmId], references: [id], onDelete: SetNull)
+  payrollEntries PayrollEntry[]
+
+  @@unique([companyId, empCode])
+  @@index([companyId])
+  @@map("employees")
+}
+
+// 20. Payroll Entries
+model PayrollEntry {
+  id              String   @id @default(uuid()) @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  employeeId      String   @map("employee_id") @db.Uuid
+  financialYearId String?  @map("financial_year_id") @db.Uuid
+  payrollMonth    String   @map("payroll_month") @db.VarChar(16) // YYYY-MM
+  grossSalary     Decimal  @default(0) @map("gross_salary") @db.Decimal(12, 2)
+  deductions      Decimal  @default(0) @db.Decimal(12, 2)
+  netSalary       Decimal  @default(0) @map("net_salary") @db.Decimal(12, 2)
+  paidAmount      Decimal  @default(0) @map("paid_amount") @db.Decimal(12, 2)
+  pendingAmount   Decimal  @default(0) @map("pending_amount") @db.Decimal(12, 2)
+  status          String   @default("Pending") @db.VarChar(20)
+  sourceRowKey    String?  @map("source_row_key") @db.VarChar(180)
+  isDeleted       Boolean  @default(false) @map("is_deleted")
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee      Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  financialYear FinancialYear? @relation(fields: [financialYearId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, payrollMonth])
+  @@map("payroll_entries")
+}
+
+// 21. Saved Reports
+model SavedReport {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  name      String   @db.VarChar(150)
+  dataset   String   @db.VarChar(40)
+  config    Json
+  createdBy String   @default("Admin") @map("created_by") @db.VarChar(100)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("saved_reports")
+}
+
+// 22. Audit Logs
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String?  @map("company_id") @db.Uuid
+  userId      String?  @map("user_id") @db.Uuid
+  userEmail   String   @map("user_email") @db.VarChar(160)
+  action      String   @db.VarChar(80)
+  resource    String   @db.VarChar(120)
+  companyName String?  @map("company_name") @db.VarChar(160)
+  details     String?  @db.Text
+  ipAddress   String?  @map("ip_address") @db.VarChar(45)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
+  @@map("audit_logs")
+}
