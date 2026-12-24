@@ -1,17 +1,24 @@
-import { apiFetch, getQueryString } from '../api.js';
-import { formatNumber, esc, refreshIcons } from '../formatters.js';
+import { apiFetch, getQueryString, canEditModule, showToast } from '../api.js';
+import { formatNumber, formatDate, esc, refreshIcons } from '../formatters.js';
 import { renderFilterBar } from '../components/filterBar.js';
 import { renderKpiCard } from '../components/kpiCard.js';
 import { mountChart } from '../components/chartWrapper.js';
 import { renderDataTable } from '../components/dataTable.js';
+import { openProductionEntryModal } from '../components/entryModals.js';
 
 export async function renderProductionPage(container, { onFilterApplied }) {
+  const canEdit = canEditModule('production');
   container.innerHTML = `
     <div class="page-header">
       <div>
         <h1 class="page-title">Production Analysis</h1>
-        <p class="page-subtitle">Loom & plant output, target achievement, quality mix, and machine efficiency.</p>
+        <p class="page-subtitle">Loom &amp; plant output, target achievement, quality mix, and machine efficiency.</p>
       </div>
+      ${canEdit ? `
+        <button type="button" class="btn-enterprise btn-enterprise-primary" id="btn-add-production">
+          <i data-lucide="plus" class="icon-14"></i> Add Production Entry
+        </button>
+      ` : ''}
     </div>
     <div id="prod-filter-bar"></div>
     <div id="prod-kpis" class="kpi-grid"></div>
@@ -39,6 +46,7 @@ export async function renderProductionPage(container, { onFilterApplied }) {
       <div id="prod-machine-table"></div>
       <div id="prod-quality-table"></div>
     </div>
+    <div class="mt-3" id="prod-logs-table"></div>
   `;
 
   async function loadData() {
@@ -108,8 +116,44 @@ export async function renderProductionPage(container, { onFilterApplied }) {
       ]
     });
 
+    renderDataTable(document.getElementById('prod-logs-table'), {
+      title: 'Production Entry Logs',
+      rows: data.logs || [],
+      pageSize: 8,
+      columns: [
+        { key: 'log_date', label: 'Date', render: (r) => formatDate(r.log_date) },
+        { key: 'company_name', label: 'Company / Group' },
+        { key: 'firm_name', label: 'Firm' },
+        { key: 'machine_code', label: 'Machine' },
+        { key: 'machine_type', label: 'Type' },
+        { key: 'quality_name', label: 'Quality' },
+        { key: 'target_qty', label: 'Target', align: 'right', render: (r) => formatNumber(r.target_qty) },
+        { key: 'actual_qty', label: 'Actual', align: 'right', render: (r) => `${formatNumber(r.actual_qty)} ${esc(r.unit)}` },
+        { key: 'efficiency_pct', label: 'Efficiency', align: 'right', render: (r) => `${r.efficiency_pct}%` },
+        ...(canEdit ? [{
+          key: 'id',
+          label: 'Actions',
+          sortable: false,
+          render: (r) => `<button type="button" class="btn-enterprise btn-enterprise-sm text-danger prod-del-btn" data-id="${esc(r.id)}">Delete</button>`
+        }] : [])
+      ]
+    });
+
+    if (canEdit) {
+      document.querySelectorAll('.prod-del-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          if (!window.confirm('Delete this production entry?')) return;
+          await apiFetch(`/api/entries/production/${btn.dataset.id}`, { method: 'DELETE' });
+          showToast('Production entry deleted');
+          loadData();
+        });
+      });
+    }
+
     refreshIcons(container);
   }
+
+  document.getElementById('btn-add-production')?.addEventListener('click', () => openProductionEntryModal({ onSaved: loadData }));
 
   await loadData();
 }

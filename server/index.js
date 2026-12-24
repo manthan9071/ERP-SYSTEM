@@ -16,6 +16,8 @@ const sheetsRoutes = require('./modules/googleSheets/sheetsRoutes');
 const syncRoutes = require('./modules/sync/syncRoutes');
 const managementRoutes = require('./modules/management/managementRoutes');
 const excelRoutes = require('./modules/excel/excelRoutes');
+const entriesRoutes = require('./modules/entries/entriesRoutes');
+const accountingRoutes = require('./modules/accounting/accountingRoutes');
 
 const app = express();
 
@@ -37,6 +39,8 @@ app.get('/api/transactions/export', (req, res, next) => {
 app.use('/api/sheets', sheetsRoutes);
 app.use('/api/sync', syncRoutes);
 app.use('/api/excel', excelRoutes);
+app.use('/api/entries', entriesRoutes);
+app.use('/api/accounting', accountingRoutes);
 app.use('/api', managementRoutes);
 
 // Health Check

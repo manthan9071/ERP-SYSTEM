@@ -1,17 +1,24 @@
-import { apiFetch, getQueryString } from '../api.js';
+import { apiFetch, getQueryString, canEditModule, showToast } from '../api.js';
 import { formatINR, formatNumber, formatDate, statusBadge, esc, refreshIcons } from '../formatters.js';
 import { renderFilterBar } from '../components/filterBar.js';
 import { renderKpiCard } from '../components/kpiCard.js';
 import { mountChart } from '../components/chartWrapper.js';
 import { renderDataTable } from '../components/dataTable.js';
+import { openPurchaseEntryModal, openPaymentUpdateModal } from '../components/entryModals.js';
 
 export async function renderPurchasePage(container, { onFilterApplied }) {
+  const canEdit = canEditModule('purchase');
   container.innerHTML = `
     <div class="page-header">
       <div>
         <h1 class="page-title">Purchase Analysis</h1>
         <p class="page-subtitle">Track yarn, grey fabric, and raw material procurement across firms.</p>
       </div>
+      ${canEdit ? `
+        <button type="button" class="btn-enterprise btn-enterprise-primary" id="btn-add-purchase">
+          <i data-lucide="plus" class="icon-14"></i> Add Purchase Entry
+        </button>
+      ` : ''}
     </div>
     <div id="pur-filter-bar"></div>
     <div id="pur-kpis" class="kpi-grid"></div>
@@ -123,13 +130,43 @@ export async function renderPurchasePage(container, { onFilterApplied }) {
         { key: 'quality_name', label: 'Quality' },
         { key: 'total_amount', label: 'Amount', align: 'right', render: (r) => formatINR(r.total_amount) },
         { key: 'pending_amount', label: 'Pending', align: 'right', render: (r) => formatINR(r.pending_amount) },
-        { key: 'status', label: 'Status', render: (r) => statusBadge(r.status) }
+        { key: 'status', label: 'Status', render: (r) => statusBadge(r.status) },
+        ...(canEdit ? [{
+          key: 'id',
+          label: 'Actions',
+          sortable: false,
+          render: (r) => `
+            <div class="d-inline-flex gap-1">
+              ${r.pending_amount > 0 ? `<button type="button" class="btn-enterprise btn-enterprise-sm pur-pay-btn" data-id="${esc(r.id)}">Pay</button>` : ''}
+              <button type="button" class="btn-enterprise btn-enterprise-sm text-danger pur-del-btn" data-id="${esc(r.id)}">Delete</button>
+            </div>
+          `
+        }] : [])
       ],
       onExport: () => { window.location.href = `/api/transactions/export?${getQueryString({ type: 'Purchase' })}`; }
     });
 
+    if (canEdit) {
+      document.querySelectorAll('.pur-pay-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const bill = data.bills.find((b) => b.id === btn.dataset.id);
+          if (bill) openPaymentUpdateModal({ mode: 'Purchase', bill, onSaved: loadData });
+        });
+      });
+      document.querySelectorAll('.pur-del-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          if (!window.confirm('Delete this purchase bill?')) return;
+          await apiFetch(`/api/entries/purchase/${btn.dataset.id}`, { method: 'DELETE' });
+          showToast('Purchase bill removed');
+          loadData();
+        });
+      });
+    }
+
     refreshIcons(container);
   }
+
+  document.getElementById('btn-add-purchase')?.addEventListener('click', () => openPurchaseEntryModal({ onSaved: loadData }));
 
   await loadData();
 }

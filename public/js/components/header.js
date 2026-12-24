@@ -1,4 +1,4 @@
-import { NAV_SECTIONS, state } from '../api.js';
+import { NAV_SECTIONS, state, expandSelectedCompanyIds } from '../api.js';
 import { esc, formatDateTime, refreshIcons } from '../formatters.js';
 
 function getPageMeta(pageId) {
@@ -9,15 +9,21 @@ function getPageMeta(pageId) {
   return { section: 'OVERVIEW', title: 'Dashboard' };
 }
 
-export function renderHeader({ onNavigate, onFilterChange, onToggleSidebar, onOpenSearch, onLogout }) {
+export function renderHeader({ onNavigate, onFilterChange, onToggleSidebar, onOpenSearch, onJoinCompany, onSwitchScope, onLogout }) {
   const el = document.getElementById('top-header');
   if (!el) return;
 
   const { section, title } = getPageMeta(state.currentPage);
   const selectedCompany = state.filters.companyIds.length === 1 ? state.filters.companyIds[0] : 'ALL';
+  const expandedCompIds = expandSelectedCompanyIds(state.filters.companyIds);
+  const availableFirms = expandedCompIds.length > 0
+    ? (state.meta.firms || []).filter((f) => expandedCompIds.includes(f.company_id))
+    : (state.meta.firms || []);
+  const selectedFirm = state.filters.firmIds.length === 1 ? state.filters.firmIds[0] : 'ALL';
   const notifications = state.meta.notifications || [];
   const dbModeLabel = state.meta.dbStatus?.prismaActive ? 'PostgreSQL + Prisma' : 'Local Prisma Store';
-  const user = state.auth.user || { name: 'Admin', email: 'admin@marutifab.in', roleName: 'Super Admin' };
+  const user = state.auth.user || { name: 'Admin', email: 'admin@marutifab.in', loginType: 'MainAdmin' };
+  const loginTypeLabel = user.loginType || state.auth.loginType || 'MainAdmin';
   const initials = (user.name || 'A').split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
   el.innerHTML = `
@@ -33,6 +39,18 @@ export function renderHeader({ onNavigate, onFilterChange, onToggleSidebar, onOp
     </div>
 
     <div class="header-right">
+      ${(state.meta.companies || []).length > 0 ? `
+        <button type="button" class="btn-enterprise btn-enterprise-sm" id="btn-header-switch-scope" title="Open Workspace Flow (Company → FY → Group → Firm)">
+          <i data-lucide="layers" class="icon-14"></i>
+          <span>Switch</span>
+        </button>
+      ` : ''}
+      ${!state.auth.isMainAdmin ? `
+        <button type="button" class="btn-enterprise btn-enterprise-sm" id="btn-header-join-company" title="Enter Company Join Code">
+          <i data-lucide="key-round" class="icon-14"></i>
+          <span>Join Company</span>
+        </button>
+      ` : ''}
       <button type="button" class="btn-enterprise btn-enterprise-sm" id="btn-header-live-excel" title="Connect Live Excel">
         <span class="status-dot dot-green"></span>
         <span>Live Excel</span>
@@ -40,8 +58,16 @@ export function renderHeader({ onNavigate, onFilterChange, onToggleSidebar, onOp
 
       <select id="header-company-select" class="header-select header-select-company-desktop" aria-label="Global Company Selector">
         <option value="ALL" ${selectedCompany === 'ALL' ? 'selected' : ''}>All Companies (${state.meta.companies.length})</option>
-        ${state.meta.companies.map((c) => `
-          <option value="${esc(c.id)}" ${selectedCompany === c.id ? 'selected' : ''}>${esc(c.name)}</option>
+        ${state.meta.companies.map((c) => {
+          const prefix = c.companyType === 'Group' ? '[Group] ' : c.companyType === 'SubCompany' ? '↳ ' : '';
+          return `<option value="${esc(c.id)}" ${selectedCompany === c.id ? 'selected' : ''}>${esc(prefix + c.name)}</option>`;
+        }).join('')}
+      </select>
+
+      <select id="header-firm-select" class="header-select header-select-company-desktop" aria-label="Global Firm Selector">
+        <option value="ALL" ${selectedFirm === 'ALL' ? 'selected' : ''}>All Firms (${availableFirms.length})</option>
+        ${availableFirms.map((f) => `
+          <option value="${esc(f.id)}" ${selectedFirm === f.id ? 'selected' : ''}>${esc(f.name)}</option>
         `).join('')}
       </select>
 
@@ -92,8 +118,11 @@ export function renderHeader({ onNavigate, onFilterChange, onToggleSidebar, onOp
         <div class="dropdown-menu dropdown-menu-end header-dropdown-menu">
           <div class="px-2 py-2 border-bottom mb-1">
             <div style="font-size:13px;font-weight:600;color:#111827;">${esc(user.name)}</div>
-            <div style="font-size:11.5px;color:#6B7280;">${esc(user.email)} · ${esc(user.roleName)}</div>
-            <div class="mt-1"><span class="ent-badge badge-neutral" style="font-size:10.5px;">${esc(dbModeLabel)}</span></div>
+            <div style="font-size:11.5px;color:#6B7280;">${esc(user.email)}</div>
+            <div class="mt-1 d-flex flex-wrap gap-1">
+              <span class="ent-badge badge-accent" style="font-size:10.5px;">${esc(loginTypeLabel)}</span>
+              <span class="ent-badge badge-neutral" style="font-size:10.5px;">${esc(dbModeLabel)}</span>
+            </div>
           </div>
           <button type="button" class="dropdown-item d-flex align-items-center gap-2" data-profile-nav="companies">
             <i data-lucide="building-2" class="icon-14"></i> Companies & Firms
@@ -114,6 +143,8 @@ export function renderHeader({ onNavigate, onFilterChange, onToggleSidebar, onOp
   `;
 
   el.querySelector('#btn-header-sidebar-toggle').addEventListener('click', onToggleSidebar);
+  el.querySelector('#btn-header-switch-scope')?.addEventListener('click', () => onSwitchScope && onSwitchScope());
+  el.querySelector('#btn-header-join-company')?.addEventListener('click', () => onJoinCompany && onJoinCompany());
   el.querySelector('#btn-header-live-excel').addEventListener('click', () => onNavigate('excel'));
   el.querySelector('#btn-global-search').addEventListener('click', onOpenSearch);
 
@@ -121,6 +152,12 @@ export function renderHeader({ onNavigate, onFilterChange, onToggleSidebar, onOp
     const val = e.target.value;
     state.filters.companyIds = val === 'ALL' ? [] : [val];
     state.filters.firmIds = [];
+    onFilterChange();
+  });
+
+  el.querySelector('#header-firm-select').addEventListener('change', (e) => {
+    const val = e.target.value;
+    state.filters.firmIds = val === 'ALL' ? [] : [val];
     onFilterChange();
   });
 

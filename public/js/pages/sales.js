@@ -1,17 +1,24 @@
-import { apiFetch, getQueryString } from '../api.js';
+import { apiFetch, getQueryString, canEditModule, showToast } from '../api.js';
 import { formatINR, formatNumber, formatDate, statusBadge, esc, refreshIcons } from '../formatters.js';
 import { renderFilterBar } from '../components/filterBar.js';
 import { renderKpiCard } from '../components/kpiCard.js';
 import { mountChart } from '../components/chartWrapper.js';
 import { renderDataTable } from '../components/dataTable.js';
+import { openSalesEntryModal, openPaymentUpdateModal, openTaxInvoiceModal } from '../components/entryModals.js';
 
 export async function renderSalesPage(container, { onFilterApplied }) {
+  const canEdit = canEditModule('sales');
   container.innerHTML = `
     <div class="page-header">
       <div>
         <h1 class="page-title">Sales Analysis</h1>
         <p class="page-subtitle">Revenue, fabric dispatches, collections, and customer performance.</p>
       </div>
+      ${canEdit ? `
+        <button type="button" class="btn-enterprise btn-enterprise-primary" id="btn-add-sales">
+          <i data-lucide="plus" class="icon-14"></i> Add Sales Entry
+        </button>
+      ` : ''}
     </div>
     <div id="sal-filter-bar"></div>
     <div id="sal-kpis" class="kpi-grid"></div>
@@ -124,13 +131,51 @@ export async function renderSalesPage(container, { onFilterApplied }) {
         { key: 'total_amount', label: 'Amount', align: 'right', render: (r) => formatINR(r.total_amount) },
         { key: 'paid_amount', label: 'Received', align: 'right', render: (r) => formatINR(r.paid_amount) },
         { key: 'pending_amount', label: 'Outstanding', align: 'right', render: (r) => formatINR(r.pending_amount) },
-        { key: 'status', label: 'Status', render: (r) => statusBadge(r.status) }
+        { key: 'status', label: 'Status', render: (r) => statusBadge(r.status) },
+        {
+          key: 'id',
+          label: 'Actions',
+          sortable: false,
+          render: (r) => `
+            <div class="d-inline-flex gap-1">
+              <button type="button" class="btn-enterprise btn-enterprise-sm sal-inv-btn" data-id="${esc(r.id)}">Invoice</button>
+              ${canEdit && r.pending_amount > 0 ? `<button type="button" class="btn-enterprise btn-enterprise-sm sal-rec-btn" data-id="${esc(r.id)}">Receive</button>` : ''}
+              ${canEdit ? `<button type="button" class="btn-enterprise btn-enterprise-sm text-danger sal-del-btn" data-id="${esc(r.id)}">Delete</button>` : ''}
+            </div>
+          `
+        }
       ],
       onExport: () => { window.location.href = `/api/transactions/export?${getQueryString({ type: 'Sales' })}`; }
     });
 
+    document.querySelectorAll('.sal-inv-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const bill = data.bills.find((b) => b.id === btn.dataset.id);
+        if (bill) openTaxInvoiceModal(bill);
+      });
+    });
+
+    if (canEdit) {
+      document.querySelectorAll('.sal-rec-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const bill = data.bills.find((b) => b.id === btn.dataset.id);
+          if (bill) openPaymentUpdateModal({ mode: 'Sales', bill, onSaved: loadData });
+        });
+      });
+      document.querySelectorAll('.sal-del-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          if (!window.confirm('Delete this sales invoice?')) return;
+          await apiFetch(`/api/entries/sales/${btn.dataset.id}`, { method: 'DELETE' });
+          showToast('Sales invoice removed');
+          loadData();
+        });
+      });
+    }
+
     refreshIcons(container);
   }
+
+  document.getElementById('btn-add-sales')?.addEventListener('click', () => openSalesEntryModal({ onSaved: loadData }));
 
   await loadData();
 }

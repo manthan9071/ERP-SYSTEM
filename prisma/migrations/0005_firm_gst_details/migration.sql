@@ -1,0 +1,6 @@
+-- Migration: Move GSTIN, PAN, Address, City, State onto Firm
+
+ALTER TABLE "firms" ADD COLUMN IF NOT EXISTS "pan" VARCHAR(15);
+ALTER TABLE "firms" ADD COLUMN IF NOT EXISTS "address" TEXT;
+ALTER TABLE "firms" ADD COLUMN IF NOT EXISTS "city" VARCHAR(80);
+ALTER TABLE "firms" ADD COLUMN IF NOT EXISTS "state" VARCHAR(80);

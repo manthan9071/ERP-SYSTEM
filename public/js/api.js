@@ -2,38 +2,42 @@ export const NAV_SECTIONS = [
   {
     label: 'OVERVIEW',
     items: [
-      { id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' }
+      { id: 'dashboard', moduleKey: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' }
     ]
   },
   {
     label: 'ANALYTICS',
     items: [
-      { id: 'purchase', label: 'Purchase Analysis', icon: 'shopping-bag' },
-      { id: 'sales', label: 'Sales Analysis', icon: 'trending-up' },
-      { id: 'outstanding', label: 'Party Outstanding', icon: 'receipt' },
-      { id: 'production', label: 'Production Analysis', icon: 'factory' },
-      { id: 'financials', label: 'Financial Reports', icon: 'landmark' },
-      { id: 'payroll', label: 'Employee & Payroll', icon: 'users' },
-      { id: 'comparison', label: 'Company Comparison', icon: 'git-compare' },
-      { id: 'custom-reports', label: 'Custom Reports', icon: 'file-spreadsheet' }
+      { id: 'purchase', moduleKey: 'purchase', label: 'Purchase Analysis', icon: 'shopping-bag' },
+      { id: 'sales', moduleKey: 'sales', label: 'Sales Analysis', icon: 'trending-up' },
+      { id: 'vouchers', moduleKey: 'vouchers', label: 'Vouchers & Expenses', icon: 'wallet' },
+      { id: 'ledger', moduleKey: 'ledger', label: 'Party Ledger & Statements', icon: 'book-open' },
+      { id: 'outstanding', moduleKey: 'outstanding', label: 'Party Outstanding', icon: 'receipt' },
+      { id: 'gst', moduleKey: 'gst', label: 'GST & Returns (GSTR-1/3B)', icon: 'file-check-2' },
+      { id: 'inventory', moduleKey: 'inventory', label: 'Inventory & Stock', icon: 'boxes' },
+      { id: 'production', moduleKey: 'production', label: 'Production Analysis', icon: 'factory' },
+      { id: 'financials', moduleKey: 'financials', label: 'Financial Reports', icon: 'landmark' },
+      { id: 'payroll', moduleKey: 'payroll', label: 'Employee & Payroll', icon: 'users' },
+      { id: 'comparison', moduleKey: 'comparison', label: 'Company Comparison', icon: 'git-compare' },
+      { id: 'custom-reports', moduleKey: 'custom_reports', label: 'Custom Reports', icon: 'file-spreadsheet' }
     ]
   },
   {
     label: 'DATA MANAGEMENT',
     items: [
-      { id: 'companies', label: 'Companies & Firms', icon: 'building-2' },
-      { id: 'excel', label: 'Live Excel Connections', icon: 'file-spreadsheet' },
-      { id: 'sheets', label: 'Google Sheets Connections', icon: 'sheet' },
-      { id: 'mapping', label: 'Worksheet Mapping', icon: 'columns-3' },
-      { id: 'sync-history', label: 'Sync History', icon: 'history' }
+      { id: 'companies', moduleKey: 'companies', label: 'Companies & Firms', icon: 'building-2' },
+      { id: 'excel', moduleKey: 'excel', label: 'Live Excel Connections', icon: 'file-spreadsheet' },
+      { id: 'sheets', moduleKey: 'sheets', label: 'Google Sheets Connections', icon: 'sheet' },
+      { id: 'mapping', moduleKey: 'mapping', label: 'Worksheet Mapping', icon: 'columns-3' },
+      { id: 'sync-history', moduleKey: 'sync_history', label: 'Sync History', icon: 'history' }
     ]
   },
   {
     label: 'ADMINISTRATION',
     items: [
-      { id: 'users', label: 'Users & Permissions', icon: 'shield-check' },
-      { id: 'audit-logs', label: 'Audit Logs', icon: 'scroll-text' },
-      { id: 'settings', label: 'Settings', icon: 'settings' }
+      { id: 'users', moduleKey: 'users', label: 'Users & Permissions', icon: 'shield-check' },
+      { id: 'audit-logs', moduleKey: 'audit_logs', label: 'Audit Logs', icon: 'scroll-text' },
+      { id: 'settings', moduleKey: 'settings', label: 'Settings', icon: 'settings' }
     ]
   }
 ];
@@ -44,7 +48,11 @@ export const state = {
   mobileMenuOpen: false,
   auth: {
     user: null,
+    loginType: 'MainAdmin',
+    isMainAdmin: false,
     permissions: [],
+    effectiveModules: {},
+    companyAccess: [],
     allowedCompanyIds: [],
     isSuperAdmin: false
   },
@@ -114,8 +122,50 @@ export async function apiFetch(path, options = {}) {
   return res.json();
 }
 
+export function getModuleLevel(moduleKey, companyId = null) {
+  if (state.auth?.isMainAdmin || state.auth?.isSuperAdmin) return 'editor';
+  if (companyId) {
+    const acc = (state.auth?.companyAccess || []).find((a) => a.companyId === companyId);
+    return acc?.modulePermissions?.[moduleKey] || 'hide';
+  }
+  return state.auth?.effectiveModules?.[moduleKey] || 'hide';
+}
+
+export function canViewModule(moduleKey, companyId = null) {
+  return getModuleLevel(moduleKey, companyId) !== 'hide';
+}
+
+export function canEditModule(moduleKey, companyId = null) {
+  return getModuleLevel(moduleKey, companyId) === 'editor';
+}
+
+export function expandSelectedCompanyIds(selectedIds = []) {
+  if (!selectedIds || selectedIds.length === 0) return [];
+  const all = state.meta.companies || [];
+  const byParent = {};
+  for (const c of all) {
+    if (c.parentCompanyId) {
+      if (!byParent[c.parentCompanyId]) byParent[c.parentCompanyId] = [];
+      byParent[c.parentCompanyId].push(c.id);
+    }
+  }
+  const result = new Set();
+  const queue = [...selectedIds];
+  while (queue.length > 0) {
+    const id = queue.shift();
+    if (result.has(id)) continue;
+    result.add(id);
+    for (const childId of (byParent[id] || [])) queue.push(childId);
+  }
+  return [...result];
+}
+
 export async function refreshMeta() {
   state.meta = await apiFetch('/api/meta');
+  if (state.meta.effectiveModules) state.auth.effectiveModules = state.meta.effectiveModules;
+  if (state.meta.companyAccess) state.auth.companyAccess = state.meta.companyAccess;
+  if (state.meta.loginType) state.auth.loginType = state.meta.loginType;
+  if (typeof state.meta.isMainAdmin === 'boolean') state.auth.isMainAdmin = state.meta.isMainAdmin;
   return state.meta;
 }
 

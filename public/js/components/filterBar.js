@@ -1,12 +1,13 @@
-import { state } from '../api.js';
+import { state, expandSelectedCompanyIds } from '../api.js';
 import { esc, refreshIcons } from '../formatters.js';
 
 export function renderFilterBar(container, { onApply, extraHtml = '' } = {}) {
   if (!container) return;
 
   const companies = state.meta.companies || [];
-  const availableFirms = state.filters.companyIds.length > 0
-    ? state.meta.firms.filter((f) => state.filters.companyIds.includes(f.company_id))
+  const expandedCompIds = expandSelectedCompanyIds(state.filters.companyIds);
+  const availableFirms = expandedCompIds.length > 0
+    ? state.meta.firms.filter((f) => expandedCompIds.includes(f.company_id))
     : state.meta.firms;
 
   const compLabel = state.filters.companyIds.length === 0

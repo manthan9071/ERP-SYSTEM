@@ -15,6 +15,8 @@ const ENV = {
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
   GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || '',
   GOOGLE_REDIRECT_URI: process.env.GOOGLE_REDIRECT_URI || 'http://localhost:3000/api/sheets/oauth/callback',
+  GST_API_KEY: process.env.GST_API_KEY || '',
+  GST_API_URL: process.env.GST_API_URL || '',
   DEFAULT_SYNC_INTERVAL_MINUTES: Number(process.env.DEFAULT_SYNC_INTERVAL_MINUTES || 10)
 };
 

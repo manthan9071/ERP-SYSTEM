@@ -4,7 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const router = express.Router();
 const { getDb } = require('../../config/prisma');
-const { requireAuth, requirePermission, resolveAllowedCompanyIds, assertCompanyAccess } = require('../../middleware/auth');
+const { requireAuth, requireModuleAccess, resolveAllowedCompanyIds, assertCompanyAccess } = require('../../middleware/auth');
 const excelService = require('../../services/excelService');
 const { CATEGORY_SCHEMAS, transformAndValidateRows, suggestMappingsForColumns } = require('../googleSheets/sheetsApiService');
 
@@ -112,7 +112,7 @@ async function importExcelRowsToPrisma({ conn, rawRows }) {
   return { imported, failed, total: rawRows.length };
 }
 
-router.get('/browse', requireAuth, requirePermission('sheets', 'read'), (req, res) => {
+router.get('/browse', requireAuth, requireModuleAccess('excel', 'viewer'), (req, res) => {
   try {
     const defaultRoot = path.resolve(process.cwd(), '..');
     const targetPath = req.query.path || (fs.existsSync(defaultRoot) ? defaultRoot : process.cwd());
@@ -122,9 +122,9 @@ router.get('/browse', requireAuth, requirePermission('sheets', 'read'), (req, re
   }
 });
 
-router.get('/', requireAuth, requirePermission('sheets', 'read'), async (req, res) => {
+router.get('/', requireAuth, requireModuleAccess('excel', 'viewer'), async (req, res) => {
   const db = getDb();
-  const allowedIds = resolveAllowedCompanyIds(req, []);
+  const allowedIds = resolveAllowedCompanyIds(req, [], 'excel');
   const list = db.excelConnection ? await db.excelConnection.findMany() : [];
   const companies = await db.company.findMany();
   const compMap = Object.fromEntries(companies.map((c) => [c.id, c]));
@@ -135,7 +135,7 @@ router.get('/', requireAuth, requirePermission('sheets', 'read'), async (req, re
   );
 });
 
-router.post('/inspect', requireAuth, requirePermission('sheets', 'write'), async (req, res) => {
+router.post('/inspect', requireAuth, requireModuleAccess('excel', 'editor'), async (req, res) => {
   try {
     const { filePath, worksheetName, category } = req.body || {};
     if (!filePath || !fs.existsSync(filePath)) return res.status(400).json({ error: 'Excel file not found.' });
@@ -150,7 +150,7 @@ router.post('/inspect', requireAuth, requirePermission('sheets', 'write'), async
   }
 });
 
-router.post('/upload-inspect', requireAuth, requirePermission('sheets', 'write'), express.raw({ type: 'application/octet-stream', limit: '30mb' }), async (req, res) => {
+router.post('/upload-inspect', requireAuth, requireModuleAccess('excel', 'editor'), express.raw({ type: 'application/octet-stream', limit: '30mb' }), async (req, res) => {
   try {
     const rawName = String(req.query.filename || 'upload.xlsx').replace(/[^a-zA-Z0-9._\- ]/g, '_');
     const cat = String(req.query.category || 'Sales');
@@ -171,12 +171,12 @@ router.post('/upload-inspect', requireAuth, requirePermission('sheets', 'write')
   }
 });
 
-router.post('/', requireAuth, requirePermission('sheets', 'write'), async (req, res) => {
+router.post('/', requireAuth, requireModuleAccess('excel', 'editor'), async (req, res) => {
   try {
     const db = getDb();
     const { company_id, firm_id, file_path, file_name, data_category, worksheets, selected_worksheet, column_mapping, auto_watch } = req.body || {};
     if (!company_id || !file_path) return res.status(400).json({ error: 'company_id and file_path required.' });
-    if (!assertCompanyAccess(req, company_id)) return res.status(403).json({ error: 'Access denied.' });
+    if (!assertCompanyAccess(req, company_id, 'excel', 'editor')) return res.status(403).json({ error: 'Access denied.' });
 
     const sheets = await excelService.readWorkbookFromSource({ filePath: file_path });
     const ws = sheets.find((s) => s.name === selected_worksheet) || sheets[0];
@@ -207,12 +207,12 @@ router.post('/', requireAuth, requirePermission('sheets', 'write'), async (req, 
   }
 });
 
-router.post('/:id/sync', requireAuth, requirePermission('sheets', 'sync'), async (req, res) => {
+router.post('/:id/sync', requireAuth, requireModuleAccess('excel', 'editor'), async (req, res) => {
   try {
     const db = getDb();
     const conn = await db.excelConnection.findUnique({ where: { id: req.params.id } });
     if (!conn) return res.status(404).json({ error: 'Excel connection not found.' });
-    if (!assertCompanyAccess(req, conn.company_id)) return res.status(403).json({ error: 'Access denied.' });
+    if (!assertCompanyAccess(req, conn.company_id, 'excel', 'editor')) return res.status(403).json({ error: 'Access denied.' });
 
     const sheets = await excelService.readWorkbookFromSource({ filePath: conn.file_path });
     const ws = sheets.find((s) => s.name === conn.selected_worksheet) || sheets[0];
@@ -225,11 +225,11 @@ router.post('/:id/sync', requireAuth, requirePermission('sheets', 'sync'), async
   }
 });
 
-router.delete('/:id', requireAuth, requirePermission('sheets', 'write'), async (req, res) => {
+router.delete('/:id', requireAuth, requireModuleAccess('excel', 'editor'), async (req, res) => {
   const db = getDb();
   const conn = await db.excelConnection.findUnique({ where: { id: req.params.id } });
   if (!conn) return res.status(404).json({ error: 'Not found.' });
-  if (!assertCompanyAccess(req, conn.company_id)) return res.status(403).json({ error: 'Access denied.' });
+  if (!assertCompanyAccess(req, conn.company_id, 'excel', 'editor')) return res.status(403).json({ error: 'Access denied.' });
   await db.excelConnection.delete({ where: { id: conn.id } });
   res.json({ ok: true });
 });

@@ -6,8 +6,8 @@ const analytics = require('../analytics/analyticsService');
 const { exportRowsToExcel } = require('../../services/exportService');
 
 async function executeCustomReport(payload, query, auth) {
-  const filters = analytics.parseFilters(query, auth.allowedCompanyIds, auth.isSuperAdmin);
-  const ds = await analytics.loadBaseDatasets(filters);
+  const filters = analytics.parseFilters(query, auth, 'custom_reports');
+  const ds = await analytics.loadBaseDatasets(filters, auth);
   const dataset = payload.dataset || 'transactions';
   let rawRows = [];
 

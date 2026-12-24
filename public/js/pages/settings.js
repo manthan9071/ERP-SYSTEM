@@ -45,6 +45,28 @@ export async function renderSettingsPage(container, { onMetaUpdated }) {
               <label class="filter-label">Sync Retry Limit</label>
               <input name="sync_retry_limit" type="number" class="filter-control w-100" value="${esc(settings.sync_retry_limit ?? 3)}" />
             </div>
+
+            <div class="col-12 pt-2 border-top">
+              <div class="fw-semibold mb-2" style="font-size:13.5px;">Live GSTIN Auto-Fill API (Company Name &amp; Address Lookup)</div>
+            </div>
+            <div class="col-md-4">
+              <label class="filter-label">GST Provider</label>
+              <select name="gst_api_provider" class="filter-control w-100">
+                <option value="gstincheck" ${settings.gst_api_provider === 'gstincheck' ? 'selected' : ''}>GSTINCheck (gstincheck.co.in)</option>
+                <option value="appyflow" ${settings.gst_api_provider === 'appyflow' ? 'selected' : ''}>AppyFlow (appyflow.in)</option>
+                <option value="gstinapi" ${settings.gst_api_provider === 'gstinapi' ? 'selected' : ''}>GSTIN API (gstinapi.in)</option>
+                <option value="custom" ${settings.gst_api_provider === 'custom' ? 'selected' : ''}>Custom Endpoint</option>
+              </select>
+            </div>
+            <div class="col-md-8">
+              <label class="filter-label">GST API Key / Secret ${settings.gst_api_configured ? '<span class="ent-badge badge-success ms-1">Configured</span>' : ''}</label>
+              <input name="gst_api_key" class="filter-control w-100" value="${esc(settings.gst_api_key || '')}" placeholder="Paste free API key from gstincheck.co.in / appyflow.in / gstinapi.in" />
+            </div>
+            <div class="col-12">
+              <label class="filter-label">Custom GST Endpoint URL (Optional — use {gstin} and {key})</label>
+              <input name="gst_api_url" class="filter-control w-100" value="${esc(settings.gst_api_url || '')}" placeholder="e.g. https://appyflow.in/api/verifyGST?gstNo={gstin}&key_secret={key}" />
+            </div>
+
             <div class="col-12 d-flex justify-content-end pt-2 border-top">
               <button type="submit" class="btn-enterprise btn-enterprise-primary">Save Settings</button>
             </div>
@@ -91,7 +113,10 @@ export async function renderSettingsPage(container, { onMetaUpdated }) {
         default_fy: fd.get('default_fy'),
         default_interest_rate: Number(fd.get('default_interest_rate')),
         default_credit_days: Number(fd.get('default_credit_days')),
-        sync_retry_limit: Number(fd.get('sync_retry_limit'))
+        sync_retry_limit: Number(fd.get('sync_retry_limit')),
+        gst_api_provider: fd.get('gst_api_provider'),
+        gst_api_key: fd.get('gst_api_key'),
+        gst_api_url: fd.get('gst_api_url')
       })
     });
     await refreshMeta();

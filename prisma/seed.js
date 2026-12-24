@@ -1,10 +1,15 @@
 const bcrypt = require('bcryptjs');
 const { initPrisma, getDb } = require('../server/config/prisma');
+const {
+  LOGIN_TYPES,
+  getDefaultModulePermissions,
+  generateCompanyAccessCode
+} = require('../server/config/permissions');
 
 const DEFAULT_ROLES = [
   {
-    name: 'Super Admin',
-    description: 'Full access across all companies, data sources, users, and settings',
+    name: 'MainAdmin',
+    description: 'Main Company Creator — creates companies, manages all Owners, Managers & Accountants',
     isSystem: true,
     permissions: [
       ['dashboard', 'read'], ['analytics', 'read'], ['analytics', 'export'],
@@ -17,8 +22,31 @@ const DEFAULT_ROLES = [
     ]
   },
   {
-    name: 'Finance Manager',
-    description: 'View analytics, manage Google Sheets/Excel mappings, and export reports',
+    name: 'Owner',
+    description: 'Company / Firm Owner — permissions and firm scope controlled by Main Company',
+    isSystem: true,
+    permissions: [
+      ['dashboard', 'read'], ['analytics', 'read'], ['analytics', 'export'],
+      ['sheets', 'read'], ['sheets', 'write'], ['sheets', 'sync'],
+      ['mapping', 'read'], ['mapping', 'write'],
+      ['companies', 'read'], ['companies', 'write'],
+      ['reports', 'read'], ['reports', 'write'], ['reports', 'export'],
+      ['users', 'read'], ['users', 'admin']
+    ]
+  },
+  {
+    name: 'Manager',
+    description: 'Company Manager — joins via Company Code with per-function viewer/editor/hide limits',
+    isSystem: true,
+    permissions: [
+      ['dashboard', 'read'], ['analytics', 'read'], ['analytics', 'export'],
+      ['companies', 'read'], ['reports', 'read'], ['reports', 'write'], ['reports', 'export'],
+      ['sheets', 'read'], ['mapping', 'read']
+    ]
+  },
+  {
+    name: 'Accountant',
+    description: 'Multi-Company Accountant — joins 3-4+ companies via Company Codes; revocable anytime',
     isSystem: true,
     permissions: [
       ['dashboard', 'read'], ['analytics', 'read'], ['analytics', 'export'],
@@ -26,23 +54,6 @@ const DEFAULT_ROLES = [
       ['mapping', 'read'], ['mapping', 'write'],
       ['companies', 'read'],
       ['reports', 'read'], ['reports', 'write'], ['reports', 'export']
-    ]
-  },
-  {
-    name: 'Plant Analyst',
-    description: 'Analyze production, purchases, and sales for assigned companies',
-    isSystem: true,
-    permissions: [
-      ['dashboard', 'read'], ['analytics', 'read'], ['analytics', 'export'],
-      ['companies', 'read'], ['reports', 'read'], ['reports', 'export']
-    ]
-  },
-  {
-    name: 'Viewer',
-    description: 'Read-only access to assigned company dashboards',
-    isSystem: true,
-    permissions: [
-      ['dashboard', 'read'], ['analytics', 'read'], ['companies', 'read'], ['reports', 'read']
     ]
   }
 ];
@@ -83,42 +94,25 @@ async function ensureSeeded(forceAdmin = false) {
     });
   }
 
-  // 3. Companies & Firms (only seed initial structure if empty)
-  const existingCompanies = await db.company.findMany();
-  if (existingCompanies.length === 0) {
-    const compDefs = [
-      { code: 'MFP', name: 'Maruti Fab Pvt. Ltd.', gstin: '24AABCM4821K1Z5', pan: 'AABCM4821K', city: 'Surat', state: 'Gujarat' },
-      { code: 'SGDP', name: 'Shree Ganesh Dyeing & Prints', gstin: '24AAECS9104M1Z8', pan: 'AAECS9104M', city: 'Palsana, Surat', state: 'Gujarat' },
-      { code: 'NTF', name: 'Navkar Tex Fab LLP', gstin: '27AADFN3319P1Z2', pan: 'AADFN3319P', city: 'Bhiwandi', state: 'Maharashtra' },
-      { code: 'KSL', name: 'Kaveri Synthetics Ltd.', gstin: '24AAACK7742B1Z9', pan: 'AAACK7742B', city: 'Ahmedabad', state: 'Gujarat' }
-    ];
-    for (const c of compDefs) {
-      const comp = await db.company.create({ data: c });
-      await db.firm.create({
-        data: {
-          companyId: comp.id,
-          code: `${c.code}-U1`,
-          name: `${c.name.split(' ')[0]} Unit 1`,
-          firmType: c.code === 'SGDP' ? 'Dyeing' : c.code === 'KSL' ? 'Spinning' : 'Weaving',
-          gstin: c.gstin,
-          location: c.city
-        }
-      });
-    }
-  }
+  // 3. No dummy companies or firms seeded — MainAdmin creates live Groups, Companies, Sub-Companies & Firms.
 
-  // 4. Default Admin User (for initial setup)
+  // 4. Default Main Company User (MainAdmin)
   const existingAdmin = await db.user.findUnique({ where: { email: 'admin@marutifab.in' } });
+  const mainAdminRole = roleMap[LOGIN_TYPES.MAIN_ADMIN];
   if (!existingAdmin || forceAdmin) {
     const hash = await bcrypt.hash('Admin@123', 10);
     const adminUser = existingAdmin
-      ? await db.user.update({ where: { email: 'admin@marutifab.in' }, data: { passwordHash: hash } })
+      ? await db.user.update({
+          where: { email: 'admin@marutifab.in' },
+          data: { passwordHash: hash, loginType: LOGIN_TYPES.MAIN_ADMIN, roleId: mainAdminRole.id }
+        })
       : await db.user.create({
           data: {
-            name: 'Rohan Patel',
+            name: 'Main Admin',
             email: 'admin@marutifab.in',
             passwordHash: hash,
-            roleId: roleMap['Super Admin'].id,
+            loginType: LOGIN_TYPES.MAIN_ADMIN,
+            roleId: mainAdminRole.id,
             status: 'Active'
           }
         });
@@ -127,10 +121,26 @@ async function ensureSeeded(forceAdmin = false) {
     for (const c of allCompanies) {
       await db.userCompanyAccess.upsert({
         where: { userId_companyId: { userId: adminUser.id, companyId: c.id } },
-        create: { userId: adminUser.id, companyId: c.id, access: 'admin' },
-        update: { access: 'admin' }
+        create: {
+          userId: adminUser.id,
+          companyId: c.id,
+          access: 'admin',
+          firmIds: [],
+          modulePermissions: getDefaultModulePermissions(LOGIN_TYPES.MAIN_ADMIN),
+          status: 'Active'
+        },
+        update: {
+          access: 'admin',
+          status: 'Active',
+          modulePermissions: getDefaultModulePermissions(LOGIN_TYPES.MAIN_ADMIN)
+        }
       });
     }
+  } else if (!existingAdmin.loginType) {
+    await db.user.update({
+      where: { id: existingAdmin.id },
+      data: { loginType: LOGIN_TYPES.MAIN_ADMIN, roleId: mainAdminRole.id }
+    });
   }
 }
 
@@ -138,7 +148,7 @@ if (require.main === module) {
   initPrisma()
     .then(() => ensureSeeded(true))
     .then(() => {
-      console.log('[Seed] Roles, permissions, financial years, companies, and admin user seeded.');
+      console.log('[Seed] MainAdmin, Owner, Manager, Accountant roles, companies & access codes seeded.');
       process.exit(0);
     })
     .catch((err) => {

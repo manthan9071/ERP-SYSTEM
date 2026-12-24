@@ -37,21 +37,64 @@ function calcDeltaPct(curr, prev) {
   return Number((((curr - prev) / prev) * 100).toFixed(1));
 }
 
-function parseFilters(query, allowedCompanyIds = [], isSuperAdmin = true) {
+function parseFilters(query, auth, moduleKey = null) {
   let companyIds = query.companyIds
     ? String(query.companyIds).split(',').filter((x) => x && x !== 'ALL')
     : [];
-  if (!isSuperAdmin) {
-    const allowedSet = new Set(allowedCompanyIds);
+  const isMainAdmin = auth?.isMainAdmin || auth?.isSuperAdmin;
+  const companyAccess = auth?.companyAccess || [];
+
+  if (!isMainAdmin) {
+    let eligible = companyAccess;
+    if (moduleKey) {
+      eligible = eligible.filter((a) => (a.modulePermissions?.[moduleKey] || 'hide') !== 'hide');
+    }
+    const allowedSet = new Set(eligible.map((a) => a.companyId));
     companyIds = companyIds.length > 0 ? companyIds.filter((id) => allowedSet.has(id)) : [...allowedSet];
   }
+
   const firmIds = query.firmIds
     ? String(query.firmIds).split(',').filter((x) => x && x !== 'ALL')
     : [];
+
+  // Map per-company firm restrictions: { [companyId]: Set(firmIds) | null }
+  const allowedFirmsByCompany = {};
+  if (!isMainAdmin) {
+    for (const acc of companyAccess) {
+      if (Array.isArray(acc.firmIds) && acc.firmIds.length > 0) {
+        allowedFirmsByCompany[acc.companyId] = new Set(acc.firmIds);
+      }
+    }
+  }
+
   const fy = query.fy || '2026-27';
   const startDate = query.startDate || '';
   const endDate = query.endDate || '';
-  return { companyIds, firmIds, fy, startDate, endDate };
+  return { companyIds, firmIds, allowedFirmsByCompany, fy, startDate, endDate };
+}
+
+function expandGroupCompanyIds(selectedIds, allCompanies, allowedCompanyIds, isMainAdmin) {
+  if (!selectedIds || selectedIds.length === 0) return selectedIds;
+  const childrenByParent = {};
+  for (const c of allCompanies) {
+    if (c.parentCompanyId) {
+      if (!childrenByParent[c.parentCompanyId]) childrenByParent[c.parentCompanyId] = [];
+      childrenByParent[c.parentCompanyId].push(c.id);
+    }
+  }
+  const expanded = new Set();
+  const queue = [...selectedIds];
+  while (queue.length > 0) {
+    const id = queue.shift();
+    if (expanded.has(id)) continue;
+    expanded.add(id);
+    for (const childId of (childrenByParent[id] || [])) {
+      queue.push(childId);
+    }
+  }
+  if (isMainAdmin) return [...expanded];
+  const allowedSet = new Set(allowedCompanyIds);
+  return [...expanded].filter((id) => allowedSet.has(id));
 }
 
 function filterByDateAndScope(rows, filters, dateProp, fyMap) {
@@ -63,7 +106,10 @@ function filterByDateAndScope(rows, filters, dateProp, fyMap) {
   return rows.filter((r) => {
     if (r.isDeleted) return false;
     if (filters.companyIds.length > 0 && !filters.companyIds.includes(r.companyId)) return false;
-    if (filters.firmIds.length > 0 && r.firmId && !filters.firmIds.includes(r.firmId)) return false;
+    const compFirmRestriction = filters.allowedFirmsByCompany?.[r.companyId];
+    if (compFirmRestriction && (!r.firmId || !compFirmRestriction.has(r.firmId))) return false;
+    // Strict firm filter: when user picks a specific firm, show ONLY that firm's data
+    if (filters.firmIds.length > 0 && !filters.firmIds.includes(r.firmId)) return false;
 
     const dt = toDateStr(r[dateProp]);
     if (fyId && r.financialYearId) {
@@ -78,7 +124,7 @@ function filterByDateAndScope(rows, filters, dateProp, fyMap) {
   });
 }
 
-async function loadBaseDatasets(filters) {
+async function loadBaseDatasets(filters, auth = null) {
   const db = getDb();
   const [companies, firms, financialYears, parties, purchaseBills, salesBills, payments, productionEntries, employees, payrollEntries, sources, worksheets, excelSources] = await Promise.all([
     db.company.findMany(),
@@ -95,6 +141,15 @@ async function loadBaseDatasets(filters) {
     db.worksheet.findMany(),
     db.excelConnection ? db.excelConnection.findMany() : Promise.resolve([])
   ]);
+
+  if (filters.companyIds && filters.companyIds.length > 0) {
+    filters.companyIds = expandGroupCompanyIds(
+      filters.companyIds,
+      companies,
+      auth?.allowedCompanyIds || [],
+      auth ? (auth.isMainAdmin || auth.isSuperAdmin) : true
+    );
+  }
 
   const compMap = Object.fromEntries(companies.map((c) => [c.id, c]));
   const firmMap = Object.fromEntries(firms.map((f) => [f.id, f]));
@@ -121,7 +176,17 @@ function mapPurchaseToTx(b, compMap, firmMap) {
     company_code: compMap[b.companyId]?.code || '',
     firm_id: b.firmId,
     firm_name: firmMap[b.firmId]?.name || '',
+    firm_gstin: firmMap[b.firmId]?.gstin || '',
+    firm_address: firmMap[b.firmId]?.address || firmMap[b.firmId]?.location || '',
     party_name: b.partyName,
+    party_gstin: b.partyGstin || '',
+    party_state: b.partyState || '',
+    hsn_code: b.hsnCode || '5208',
+    supply_type: b.supplyType || 'IntraState',
+    gst_rate: Number(b.gstRate || 5),
+    cgst_amount: Number(b.cgstAmount || 0),
+    sgst_amount: Number(b.sgstAmount || 0),
+    igst_amount: Number(b.igstAmount || 0),
     transaction_type: 'Purchase',
     quality_name: b.qualityName,
     quantity: Number(b.quantity || 0),
@@ -147,7 +212,17 @@ function mapSalesToTx(b, compMap, firmMap) {
     company_code: compMap[b.companyId]?.code || '',
     firm_id: b.firmId,
     firm_name: firmMap[b.firmId]?.name || '',
+    firm_gstin: firmMap[b.firmId]?.gstin || '',
+    firm_address: firmMap[b.firmId]?.address || firmMap[b.firmId]?.location || '',
     party_name: b.partyName,
+    party_gstin: b.partyGstin || '',
+    party_state: b.partyState || '',
+    hsn_code: b.hsnCode || '5407',
+    supply_type: b.supplyType || 'IntraState',
+    gst_rate: Number(b.gstRate || 5),
+    cgst_amount: Number(b.cgstAmount || 0),
+    sgst_amount: Number(b.sgstAmount || 0),
+    igst_amount: Number(b.igstAmount || 0),
     transaction_type: 'Sales',
     quality_name: b.qualityName,
     quantity: Number(b.quantity || 0),
@@ -163,8 +238,8 @@ function mapSalesToTx(b, compMap, firmMap) {
 }
 
 async function getOverviewData(query, auth) {
-  const filters = parseFilters(query, auth.allowedCompanyIds, auth.isSuperAdmin);
-  const ds = await loadBaseDatasets(filters);
+  const filters = parseFilters(query, auth, 'dashboard');
+  const ds = await loadBaseDatasets(filters, auth);
 
   const purchases = filterByDateAndScope(ds.purchaseBills, filters, 'billDate', ds.fyMap);
   const sales = filterByDateAndScope(ds.salesBills, filters, 'billDate', ds.fyMap);
@@ -277,8 +352,8 @@ async function getOverviewData(query, auth) {
 }
 
 async function getPurchaseOrSalesData(query, auth, mode = 'Purchase') {
-  const filters = parseFilters(query, auth.allowedCompanyIds, auth.isSuperAdmin);
-  const ds = await loadBaseDatasets(filters);
+  const filters = parseFilters(query, auth, mode === 'Purchase' ? 'purchase' : 'sales');
+  const ds = await loadBaseDatasets(filters, auth);
 
   const rawBills = mode === 'Purchase'
     ? filterByDateAndScope(ds.purchaseBills, filters, 'billDate', ds.fyMap).map((b) => mapPurchaseToTx(b, ds.compMap, ds.firmMap))
@@ -326,8 +401,8 @@ async function getPurchaseOrSalesData(query, auth, mode = 'Purchase') {
 }
 
 async function getOutstandingData(query, auth) {
-  const filters = parseFilters(query, auth.allowedCompanyIds, auth.isSuperAdmin);
-  const ds = await loadBaseDatasets(filters);
+  const filters = parseFilters(query, auth, 'outstanding');
+  const ds = await loadBaseDatasets(filters, auth);
   const annualRateOverride = query.interestRate ? Number(query.interestRate) : null;
   const refDate = new Date();
 
@@ -401,8 +476,8 @@ async function getOutstandingData(query, auth) {
 }
 
 async function getProductionData(query, auth) {
-  const filters = parseFilters(query, auth.allowedCompanyIds, auth.isSuperAdmin);
-  const ds = await loadBaseDatasets(filters);
+  const filters = parseFilters(query, auth, 'production');
+  const ds = await loadBaseDatasets(filters, auth);
   const logs = filterByDateAndScope(ds.productionEntries, filters, 'logDate', ds.fyMap);
 
   const totalActual = logs.reduce((s, l) => s + Number(l.actualQty || 0), 0);
@@ -446,6 +521,23 @@ async function getProductionData(query, auth) {
     qMap[l.qualityName].count += 1;
   }
 
+  const enrichedLogs = logs.map((l) => ({
+    id: l.id,
+    log_date: toDateStr(l.logDate),
+    company_id: l.companyId,
+    company_name: ds.compMap[l.companyId]?.name || '',
+    firm_id: l.firmId,
+    firm_name: ds.firmMap[l.firmId]?.name || '',
+    machine_code: l.machineCode,
+    machine_type: l.machineType,
+    quality_name: l.qualityName,
+    target_qty: Number(l.targetQty || 0),
+    actual_qty: Number(l.actualQty || 0),
+    unit: l.unit || 'Mtrs',
+    efficiency_pct: Number(l.efficiencyPct || 0),
+    shift: l.shift || 'Day/Night'
+  })).sort((a, b) => b.log_date.localeCompare(a.log_date));
+
   return {
     kpis: {
       totalProduction: totalActual,
@@ -456,36 +548,57 @@ async function getProductionData(query, auth) {
     },
     monthlyTrend,
     machineWise: Object.values(machineMap).map((m) => ({ ...m, efficiency_pct: Number((m.effSum / m.count).toFixed(1)) })).sort((a, b) => b.actual_qty - a.actual_qty),
-    qualityWise: Object.values(qMap).map((q) => ({ ...q, efficiency_pct: Number((q.effSum / q.count).toFixed(1)) })).sort((a, b) => b.actual_qty - a.actual_qty)
+    qualityWise: Object.values(qMap).map((q) => ({ ...q, efficiency_pct: Number((q.effSum / q.count).toFixed(1)) })).sort((a, b) => b.actual_qty - a.actual_qty),
+    logs: enrichedLogs
   };
 }
 
 async function getFinancialReportsData(query, auth) {
-  const filters = parseFilters(query, auth.allowedCompanyIds, auth.isSuperAdmin);
-  const ds = await loadBaseDatasets(filters);
+  const filters = parseFilters(query, auth, 'financials');
+  const ds = await loadBaseDatasets(filters, auth);
+  const db = getDb();
+  const vouchers = (await db.voucher.findMany()).filter((v) => !v.isDeleted);
+
   const purchases = filterByDateAndScope(ds.purchaseBills, filters, 'billDate', ds.fyMap);
   const sales = filterByDateAndScope(ds.salesBills, filters, 'billDate', ds.fyMap);
   const payments = filterByDateAndScope(ds.payments, filters, 'paymentDate', ds.fyMap);
   const payroll = ds.payrollEntries.filter((p) => !p.isDeleted && (filters.companyIds.length === 0 || filters.companyIds.includes(p.companyId)));
+  const expVouchers = vouchers.filter((v) => {
+    if (v.voucherType !== 'Expense') return false;
+    if (filters.companyIds.length > 0 && !filters.companyIds.includes(v.companyId)) return false;
+    if (filters.firmIds.length > 0 && !filters.firmIds.includes(v.firmId)) return false;
+    const dt = toDateStr(v.voucherDate);
+    if (filters.startDate && dt < filters.startDate) return false;
+    if (filters.endDate && dt > filters.endDate) return false;
+    return true;
+  });
 
   const sum = (arr, fn) => arr.reduce((a, b) => a + Number(fn(b) || 0), 0);
   const salesRevenue = sum(sales, (b) => b.taxableAmount || b.totalAmount);
   const cogsPurchase = sum(purchases, (b) => b.taxableAmount || b.totalAmount);
+  const operatingExpenses = sum(expVouchers, (v) => v.amount);
   const payrollCost = sum(payroll, (p) => p.netSalary);
-  const totalExpenditure = cogsPurchase + payrollCost;
+  const totalExpenditure = cogsPurchase + operatingExpenses + payrollCost;
   const netProfit = salesRevenue - totalExpenditure;
 
   const totalInflow = sum(sales, (b) => b.receivedAmount) + sum(payments.filter((p) => p.paymentType === 'Receipt'), (p) => p.amount);
-  const totalOutflow = sum(purchases, (b) => b.paidAmount) + sum(payments.filter((p) => p.paymentType === 'Payout'), (p) => p.amount) + sum(payroll, (p) => p.paidAmount);
+  const totalOutflow = sum(purchases, (b) => b.paidAmount) + sum(payments.filter((p) => p.paymentType === 'Payout'), (p) => p.amount) + operatingExpenses + sum(payroll, (p) => p.paidAmount);
 
   const months = getFyMonths(filters.fy);
   const cashFlowTrend = months.map((ym) => {
     const mSal = sales.filter((b) => toDateStr(b.billDate).startsWith(ym));
     const mPur = purchases.filter((b) => toDateStr(b.billDate).startsWith(ym));
+    const mExp = expVouchers.filter((v) => toDateStr(v.voucherDate).startsWith(ym));
     const inflow = sum(mSal, (b) => b.receivedAmount);
-    const outflow = sum(mPur, (b) => b.paidAmount);
+    const outflow = sum(mPur, (b) => b.paidAmount) + sum(mExp, (v) => v.amount);
     return { month: ym, label: formatMonthLabel(ym), inflow, outflow, netCashFlow: inflow - outflow };
   });
+
+  const expByCat = {};
+  for (const v of expVouchers) {
+    const cat = v.category || 'Operating Expense';
+    expByCat[cat] = (expByCat[cat] || 0) + Number(v.amount || 0);
+  }
 
   const outstanding = await getOutstandingData(query, auth);
 
@@ -495,7 +608,7 @@ async function getFinancialReportsData(query, auth) {
       otherIncome: 0,
       totalIncome: salesRevenue,
       cogsPurchase,
-      operatingExpenses: 0,
+      operatingExpenses,
       payrollCost,
       totalExpenditure,
       grossProfit: salesRevenue - cogsPurchase,
@@ -507,16 +620,18 @@ async function getFinancialReportsData(query, auth) {
       receivables: outstanding.kpis.totalReceivables,
       payables: outstanding.kpis.totalPayables,
       interestReceivable: outstanding.kpis.totalInterestReceivable,
-      interestExpense: 0
+      interestExpense: expByCat['Interest Expense'] || 0
     },
     cashFlowTrend,
     expenseBreakdown: [
       { category: 'Raw Material & Yarn Purchases', amount: cogsPurchase },
-      { category: 'Employee Payroll', amount: payrollCost }
+      { category: 'Employee Payroll', amount: payrollCost },
+      ...Object.entries(expByCat).map(([category, amount]) => ({ category, amount }))
     ].filter((e) => e.amount > 0),
     profitAndLoss: [
       { head: 'Revenue from Sales (Taxable)', type: 'Income', amount: salesRevenue },
       { head: 'Raw Material & Yarn Purchases', type: 'Expense', amount: cogsPurchase },
+      { head: 'Factory & Operating Expenses (Vouchers)', type: 'Expense', amount: operatingExpenses },
       { head: 'Employee Salaries & Wages', type: 'Expense', amount: payrollCost },
       { head: 'Net Profit / (Loss)', type: 'Summary', amount: netProfit }
     ]
@@ -524,8 +639,8 @@ async function getFinancialReportsData(query, auth) {
 }
 
 async function getPayrollData(query, auth) {
-  const filters = parseFilters(query, auth.allowedCompanyIds, auth.isSuperAdmin);
-  const ds = await loadBaseDatasets(filters);
+  const filters = parseFilters(query, auth, 'payroll');
+  const ds = await loadBaseDatasets(filters, auth);
 
   const employees = ds.employees.filter((e) => filters.companyIds.length === 0 || filters.companyIds.includes(e.companyId));
   const records = ds.payrollEntries
@@ -571,8 +686,8 @@ async function getPayrollData(query, auth) {
 }
 
 async function getComparisonData(query, auth) {
-  const filters = parseFilters(query, auth.allowedCompanyIds, auth.isSuperAdmin);
-  const ds = await loadBaseDatasets(filters);
+  const filters = parseFilters(query, auth, 'comparison');
+  const ds = await loadBaseDatasets(filters, auth);
   const targetCompanies = filters.companyIds.length > 0
     ? ds.companies.filter((c) => filters.companyIds.includes(c.id))
     : ds.companies;

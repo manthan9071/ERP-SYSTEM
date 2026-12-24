@@ -1,19 +1,36 @@
-import { apiFetch, getQueryString } from '../api.js';
+import { apiFetch, getQueryString, state, canEditModule } from '../api.js';
 import { formatINR, formatDate, formatNumber, statusBadge, esc, refreshIcons } from '../formatters.js';
 import { renderFilterBar } from '../components/filterBar.js';
 import { renderKpiCard } from '../components/kpiCard.js';
 import { mountChart } from '../components/chartWrapper.js';
 import { renderSyncStatusStrip } from '../components/syncStatus.js';
 import { renderDataTable } from '../components/dataTable.js';
+import { openPurchaseEntryModal, openSalesEntryModal, openProductionEntryModal } from '../components/entryModals.js';
 
 export async function renderOverviewPage(container, { onNavigate, onFilterApplied }) {
+  const noCompanies = (state.meta.companies || []).length === 0;
   container.innerHTML = `
     <div class="page-header">
       <div>
         <h1 class="page-title">Overview</h1>
         <p class="page-subtitle">Monitor business performance across all your companies.</p>
       </div>
-      <div class="d-flex gap-2">
+      <div class="d-flex flex-wrap gap-2">
+        ${noCompanies ? `
+          <button type="button" class="btn-enterprise btn-enterprise-primary" id="ov-create-comp-btn">
+            <i data-lucide="building-2" class="icon-14"></i>
+            <span>${state.auth.isMainAdmin || state.auth.loginType === 'Owner' ? 'Create Main Company / Group' : 'Join Company by Code'}</span>
+          </button>
+        ` : ''}
+        ${!noCompanies && canEditModule('purchase') ? `
+          <button type="button" class="btn-enterprise" id="ov-add-purchase-btn"><i data-lucide="plus" class="icon-14"></i> Purchase</button>
+        ` : ''}
+        ${!noCompanies && canEditModule('sales') ? `
+          <button type="button" class="btn-enterprise" id="ov-add-sales-btn"><i data-lucide="plus" class="icon-14"></i> Sales</button>
+        ` : ''}
+        ${!noCompanies && canEditModule('production') ? `
+          <button type="button" class="btn-enterprise" id="ov-add-prod-btn"><i data-lucide="plus" class="icon-14"></i> Production</button>
+        ` : ''}
         <button type="button" class="btn-enterprise" id="ov-connect-excel-btn">
           <i data-lucide="file-spreadsheet" class="icon-14"></i>
           <span>Connect Live Excel</span>
@@ -350,6 +367,10 @@ export async function renderOverviewPage(container, { onNavigate, onFilterApplie
   }
 
   document.getElementById('ov-connect-excel-btn').addEventListener('click', () => onNavigate('excel'));
+  document.getElementById('ov-create-comp-btn')?.addEventListener('click', () => onNavigate('companies'));
+  document.getElementById('ov-add-purchase-btn')?.addEventListener('click', () => openPurchaseEntryModal({ onSaved: loadData }));
+  document.getElementById('ov-add-sales-btn')?.addEventListener('click', () => openSalesEntryModal({ onSaved: loadData }));
+  document.getElementById('ov-add-prod-btn')?.addEventListener('click', () => openProductionEntryModal({ onSaved: loadData }));
 
   await loadData();
 }

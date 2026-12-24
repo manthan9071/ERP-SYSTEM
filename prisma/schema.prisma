@@ -7,19 +7,27 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// 1. Companies
+// 1. Companies (Supports Main Group -> Company -> Sub-Company hierarchy)
 model Company {
-  id           String   @id @default(uuid()) @db.Uuid
-  code         String   @unique @db.VarChar(24)
-  name         String   @db.VarChar(160)
-  gstin        String?  @db.VarChar(20)
-  pan          String?  @db.VarChar(15)
-  city         String?  @db.VarChar(80)
-  state        String?  @db.VarChar(80)
-  baseCurrency String   @default("INR") @map("base_currency") @db.VarChar(8)
-  status       String   @default("Active") @db.VarChar(20)
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  id              String   @id @default(uuid()) @db.Uuid
+  code            String   @unique @db.VarChar(24)
+  accessCode      String?  @unique @map("access_code") @db.VarChar(32)
+  ownerId         String?  @map("owner_id") @db.Uuid
+  companyType     String   @default("Company") @map("company_type") @db.VarChar(24) // Group, Company, SubCompany
+  parentCompanyId String?  @map("parent_company_id") @db.Uuid
+  name            String   @db.VarChar(160)
+  gstin           String?  @db.VarChar(20)
+  pan             String?  @db.VarChar(15)
+  address         String?  @db.Text
+  city            String?  @db.VarChar(80)
+  state           String?  @db.VarChar(80)
+  baseCurrency    String   @default("INR") @map("base_currency") @db.VarChar(8)
+  status          String   @default("Active") @db.VarChar(20)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  parentCompany     Company?  @relation("CompanyHierarchy", fields: [parentCompanyId], references: [id], onDelete: SetNull)
+  subCompanies      Company[] @relation("CompanyHierarchy")
 
   firms             Firm[]
   userAccess        UserCompanyAccess[]
@@ -41,7 +49,7 @@ model Company {
   @@map("companies")
 }
 
-// 2. Firms
+// 2. Firms (GST-registered operating entities under a Group / Main Company)
 model Firm {
   id        String   @id @default(uuid()) @db.Uuid
   companyId String   @map("company_id") @db.Uuid
@@ -49,6 +57,10 @@ model Firm {
   name      String   @db.VarChar(160)
   firmType  String   @map("firm_type") @db.VarChar(50)
   gstin     String?  @db.VarChar(20)
+  pan       String?  @db.VarChar(15)
+  address   String?  @db.Text
+  city      String?  @db.VarChar(80)
+  state     String?  @db.VarChar(80)
   location  String?  @db.VarChar(120)
   status    String   @default("Active") @db.VarChar(20)
   createdAt DateTime @default(now()) @map("created_at")
@@ -88,6 +100,7 @@ model User {
   name         String    @db.VarChar(120)
   email        String    @unique @db.VarChar(160)
   passwordHash String    @map("password_hash") @db.VarChar(255)
+  loginType    String    @default("MainAdmin") @map("login_type") @db.VarChar(30) // MainAdmin, Owner, Manager, Accountant
   roleId       String    @map("role_id") @db.Uuid
   status       String    @default("Active") @db.VarChar(20)
   lastActiveAt DateTime? @map("last_active_at")
@@ -128,12 +141,17 @@ model Permission {
   @@map("permissions")
 }
 
-// 7. User Company Access
+// 7. User Company Access (Multi-company, Firm-scoped & Viewer/Editor/Hide per function)
 model UserCompanyAccess {
-  id        String @id @default(uuid()) @db.Uuid
-  userId    String @map("user_id") @db.Uuid
-  companyId String @map("company_id") @db.Uuid
-  access    String @default("read") @db.VarChar(20) // read, write, admin
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @map("user_id") @db.Uuid
+  companyId         String   @map("company_id") @db.Uuid
+  access            String   @default("viewer") @db.VarChar(20) // admin, editor, viewer
+  firmIds           Json     @default("[]") @map("firm_ids") // [] = All firms, or array of firm UUIDs
+  modulePermissions Json     @default("{}") @map("module_permissions") // { [moduleKey]: 'editor' | 'viewer' | 'hide' }
+  status            String   @default("Active") @db.VarChar(20) // Active, Revoked
+  grantedByUserId   String?  @map("granted_by_user_id") @db.Uuid
+  grantedAt         DateTime @default(now()) @map("granted_at")
 
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)

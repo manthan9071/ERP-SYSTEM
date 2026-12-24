@@ -1,9 +1,14 @@
-import { NAV_SECTIONS, state } from '../api.js';
+import { NAV_SECTIONS, state, canViewModule } from '../api.js';
 import { esc, refreshIcons } from '../formatters.js';
 
 export function renderSidebar(onNavigate, onToggleCollapse) {
   const el = document.getElementById('sidebar');
   if (!el) return;
+
+  const visibleSections = NAV_SECTIONS.map((sec) => ({
+    ...sec,
+    items: sec.items.filter((item) => canViewModule(item.moduleKey))
+  })).filter((sec) => sec.items.length > 0);
 
   el.innerHTML = `
     <div class="sidebar-brand">
@@ -25,7 +30,7 @@ export function renderSidebar(onNavigate, onToggleCollapse) {
     </div>
 
     <nav class="sidebar-nav">
-      ${NAV_SECTIONS.map((sec) => `
+      ${visibleSections.map((sec) => `
         <div class="nav-section">
           <div class="nav-section-label">${esc(sec.label)}</div>
           ${sec.items.map((item) => `
@@ -43,7 +48,7 @@ export function renderSidebar(onNavigate, onToggleCollapse) {
 
     <div class="sidebar-footer">
       <span class="text-truncate">${esc(state.meta.companies.length || 0)} Companies Active</span>
-      <span class="ent-badge badge-neutral" style="font-size:10.5px;">v2.4</span>
+      <span class="ent-badge badge-neutral" style="font-size:10.5px;">${esc(state.auth.loginType || 'MainAdmin')}</span>
     </div>
   `;
 

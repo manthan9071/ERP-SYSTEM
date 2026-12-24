@@ -10,7 +10,7 @@ const TABLES = [
   'userCompanyAccess', 'googleDataSource', 'worksheet', 'columnMapping',
   'syncJob', 'syncLog', 'sourceRecord', 'party', 'purchaseBill',
   'salesBill', 'payment', 'productionEntry', 'employee', 'payrollEntry',
-  'savedReport', 'auditLog', 'excelConnection'
+  'savedReport', 'auditLog', 'excelConnection', 'voucher', 'stockOpening'
 ];
 
 function emptyStore() {
@@ -129,7 +129,8 @@ class LocalPrismaAdapter {
   clearBusinessData() {
     const bizTables = [
       'purchaseBill', 'salesBill', 'payment', 'productionEntry',
-      'payrollEntry', 'sourceRecord', 'syncJob', 'syncLog', 'party', 'employee'
+      'payrollEntry', 'sourceRecord', 'syncJob', 'syncLog', 'party', 'employee',
+      'voucher', 'stockOpening'
     ];
     for (const t of bizTables) this._store[t] = [];
     this._save();
