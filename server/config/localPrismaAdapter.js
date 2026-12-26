@@ -10,7 +10,7 @@ const TABLES = [
   'userCompanyAccess', 'googleDataSource', 'worksheet', 'columnMapping',
   'syncJob', 'syncLog', 'sourceRecord', 'party', 'purchaseBill',
   'salesBill', 'payment', 'productionEntry', 'employee', 'payrollEntry',
-  'savedReport', 'auditLog', 'excelConnection', 'voucher', 'stockOpening'
+  'savedReport', 'auditLog', 'excelConnection', 'voucher', 'stockOpening', 'machine'
 ];
 
 function emptyStore() {

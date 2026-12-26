@@ -1,9 +1,14 @@
-import { apiFetch } from '../api.js';
+import { apiFetch, state, getScopedCompanies } from '../api.js';
 import { formatDateTime, esc, refreshIcons } from '../formatters.js';
 import { renderDataTable } from '../components/dataTable.js';
 
 export async function renderAuditLogsPage(container) {
-  const logs = await apiFetch('/api/audit-logs');
+  const rawLogs = await apiFetch('/api/audit-logs');
+  const isIsolated = state.filters.companyIds.length > 0 || state.filters.firmIds.length > 0;
+  const scopedCompIds = new Set(getScopedCompanies().map((c) => c.id));
+  const logs = isIsolated
+    ? rawLogs.filter((l) => l.companyId && scopedCompIds.has(l.companyId))
+    : rawLogs;
 
   container.innerHTML = `
     <div class="page-header">

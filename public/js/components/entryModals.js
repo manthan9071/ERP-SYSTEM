@@ -1,14 +1,14 @@
-import { apiFetch, state, showToast, expandSelectedCompanyIds } from '../api.js';
+import { apiFetch, state, showToast, expandSelectedCompanyIds, getScopedCompanies, getScopedFirms, getQueryString } from '../api.js';
 import { esc, formatINR, refreshIcons } from '../formatters.js';
 import { openModal, closeModal } from './modal.js';
 
 function getInitialScope() {
-  const companies = state.meta.companies || [];
-  const firms = state.meta.firms || [];
+  const companies = getScopedCompanies();
+  const firms = getScopedFirms();
   const selectedCompId = state.filters.companyIds.length === 1
     ? state.filters.companyIds[0]
     : (companies.find((c) => c.companyType === 'Group')?.id || companies[0]?.id || '');
-  const selectedFirmId = state.filters.firmIds.length === 1 ? state.filters.firmIds[0] : '';
+  const selectedFirmId = state.filters.firmIds.length === 1 ? state.filters.firmIds[0] : (firms.length === 1 ? firms[0].id : '');
   return { companies, firms, selectedCompId, selectedFirmId };
 }
 
@@ -16,6 +16,157 @@ function getFirmsForCompany(companyId, allFirms) {
   if (!companyId) return allFirms;
   const expanded = expandSelectedCompanyIds([companyId]);
   return allFirms.filter((f) => expanded.includes(f.company_id));
+}
+
+function addDaysIso(dateStr, days) {
+  if (!dateStr || !days || Number(days) <= 0) return '';
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return '';
+  d.setUTCDate(d.getUTCDate() + Number(days));
+  return d.toISOString().slice(0, 10);
+}
+
+export async function attachPartyAutocomplete({ inputId, gstinId, stateId, billDateId, dueDateId, hintId }) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+
+  let allParties = [];
+  try {
+    allParties = await apiFetch(`/api/accounting/parties?${getQueryString()}`);
+  } catch {
+    allParties = [];
+  }
+
+  const parent = input.parentElement;
+  if (parent) parent.style.position = 'relative';
+
+  const dropdown = document.createElement('div');
+  dropdown.className = 'party-suggest-menu bg-white border rounded shadow-sm';
+  dropdown.style.cssText = 'display:none;position:absolute;left:0;right:0;top:100%;margin-top:2px;max-height:230px;overflow-y:auto;z-index:1060;border-color:#E5E7EB !important;';
+  parent?.appendChild(dropdown);
+
+  let selectedParty = null;
+  let activeIdx = -1;
+  let matches = [];
+
+  const applyParty = (p) => {
+    selectedParty = p;
+    input.value = p.name;
+    if (gstinId && document.getElementById(gstinId)) {
+      document.getElementById(gstinId).value = p.gstin || '';
+    }
+    if (stateId && document.getElementById(stateId)) {
+      document.getElementById(stateId).value = p.state || '';
+    }
+    if (dueDateId && billDateId) {
+      const bEl = document.getElementById(billDateId);
+      const dEl = document.getElementById(dueDateId);
+      const dueDays = Number(p.dueDays ?? p.creditDays ?? 0);
+      if (bEl && dEl && bEl.value && dueDays > 0) {
+        dEl.value = addDaysIso(bEl.value, dueDays);
+      }
+    }
+    const hintEl = hintId ? document.getElementById(hintId) : null;
+    if (hintEl) {
+      const parts = [
+        p.gstin ? `GSTIN: ${p.gstin}` : 'Unregistered GST',
+        p.state || p.city || '',
+        Number(p.dueDays ?? p.creditDays ?? 0) > 0 ? `Due: ${p.dueDays ?? p.creditDays}d` : '',
+        p.broker ? `Broker: ${p.broker}` : ''
+      ].filter(Boolean);
+      hintEl.textContent = parts.join(' · ');
+      hintEl.style.display = 'block';
+    }
+    dropdown.style.display = 'none';
+  };
+
+  if (billDateId && dueDateId) {
+    document.getElementById(billDateId)?.addEventListener('change', (e) => {
+      if (selectedParty) {
+        const dueDays = Number(selectedParty.dueDays ?? selectedParty.creditDays ?? 0);
+        if (dueDays > 0) document.getElementById(dueDateId).value = addDaysIso(e.target.value, dueDays);
+      }
+    });
+  }
+
+  const renderList = (query) => {
+    const q = String(query || '').trim().toLowerCase();
+    matches = allParties
+      .filter((p) => {
+        if (!q) return true;
+        const hay = `${p.name} ${p.shortCode || ''} ${p.printName || ''} ${p.gstin || ''} ${p.city || ''}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .slice(0, 10);
+
+    activeIdx = -1;
+    if (matches.length === 0) {
+      dropdown.style.display = 'none';
+      return;
+    }
+
+    dropdown.innerHTML = matches.map((p, idx) => `
+      <button type="button" class="party-suggest-item w-100 text-start border-0 border-bottom px-2 py-2 bg-white" data-idx="${idx}" style="font-size:12.5px;border-color:#F3F4F6 !important;">
+        <div class="d-flex align-items-center justify-content-between gap-2">
+          <span class="fw-semibold text-dark">${esc(p.name)}</span>
+          ${p.shortCode ? `<span class="ent-badge badge-neutral">${esc(p.shortCode)}</span>` : ''}
+        </div>
+        <div style="font-size:11px;color:#6B7280;">
+          ${esc(p.gstin || 'No GSTIN')} · ${esc([p.city, p.state].filter(Boolean).join(', ') || p.head || p.partyType)} · Due: ${esc(p.dueDays ?? p.creditDays ?? 45)}d
+        </div>
+      </button>
+    `).join('');
+    dropdown.style.display = 'block';
+
+    dropdown.querySelectorAll('.party-suggest-item').forEach((btn) => {
+      btn.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        const p = matches[Number(btn.dataset.idx)];
+        if (p) applyParty(p);
+      });
+    });
+  };
+
+  const highlightActive = () => {
+    dropdown.querySelectorAll('.party-suggest-item').forEach((el, idx) => {
+      el.style.background = idx === activeIdx ? '#EEF2FF' : '#FFFFFF';
+    });
+  };
+
+  input.addEventListener('focus', () => renderList(input.value));
+  input.addEventListener('input', () => {
+    selectedParty = null;
+    const hintEl = hintId ? document.getElementById(hintId) : null;
+    if (hintEl) hintEl.style.display = 'none';
+    renderList(input.value);
+    const exact = allParties.find((p) =>
+      p.name.toLowerCase() === input.value.trim().toLowerCase()
+      || (p.shortCode && p.shortCode.toLowerCase() === input.value.trim().toLowerCase())
+    );
+    if (exact && input.value.trim().length >= 2 && exact.name.toLowerCase() === input.value.trim().toLowerCase()) {
+      applyParty(exact);
+    }
+  });
+  input.addEventListener('keydown', (e) => {
+    if (dropdown.style.display === 'none' || matches.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      activeIdx = (activeIdx + 1) % matches.length;
+      highlightActive();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      activeIdx = (activeIdx - 1 + matches.length) % matches.length;
+      highlightActive();
+    } else if (e.key === 'Enter' && activeIdx >= 0) {
+      e.preventDefault();
+      applyParty(matches[activeIdx]);
+    } else if (e.key === 'Escape') {
+      dropdown.style.display = 'none';
+    }
+  });
+  input.addEventListener('blur', () => {
+    setTimeout(() => { dropdown.style.display = 'none'; }, 150);
+  });
 }
 
 function bindCompanyFirmSelect(compSelId, firmSelId, allFirms) {
@@ -64,20 +215,22 @@ export function openPurchaseEntryModal({ onSaved } = {}) {
         </div>
         <div class="col-md-4">
           <label class="filter-label">Bill Date *</label>
-          <input name="billDate" type="date" class="filter-control w-100" value="${today}" required />
+          <input name="billDate" id="ep-bdate" type="date" class="filter-control w-100" value="${today}" required />
         </div>
         <div class="col-md-4">
           <label class="filter-label">Due Date</label>
-          <input name="dueDate" type="date" class="filter-control w-100" />
+          <input name="dueDate" id="ep-ddate" type="date" class="filter-control w-100" />
         </div>
 
         <div class="col-md-4">
-          <label class="filter-label">Supplier / Party Name *</label>
-          <input name="partyName" class="filter-control w-100" placeholder="e.g. Vardhman Threads Ltd." required />
+          <label class="filter-label">Supplier / Party Name * <span class="text-secondary fw-normal">(Type to suggest)</span></label>
+          <input name="partyName" id="ep-party" class="filter-control w-100" placeholder="Type name or short code..." autocomplete="off" required />
+          <input type="hidden" name="partyState" id="ep-party-state" />
+          <div id="ep-party-hint" class="mt-1 text-secondary" style="font-size:11px;display:none;"></div>
         </div>
         <div class="col-md-4">
-          <label class="filter-label">Supplier GSTIN (for ITC)</label>
-          <input name="partyGstin" class="filter-control w-100 text-uppercase" maxlength="15" placeholder="24AAACV..." />
+          <label class="filter-label">Supplier GSTIN (Auto-filled from Party)</label>
+          <input name="partyGstin" id="ep-gstin" class="filter-control w-100 text-uppercase" maxlength="15" placeholder="Auto-filled or enter 24AAACV..." />
         </div>
         <div class="col-md-4">
           <label class="filter-label">Yarn / Grey Quality *</label>
@@ -135,6 +288,14 @@ export function openPurchaseEntryModal({ onSaved } = {}) {
   });
 
   bindCompanyFirmSelect('ep-comp', 'ep-firm', firms);
+  attachPartyAutocomplete({
+    inputId: 'ep-party',
+    gstinId: 'ep-gstin',
+    stateId: 'ep-party-state',
+    billDateId: 'ep-bdate',
+    dueDateId: 'ep-ddate',
+    hintId: 'ep-party-hint'
+  });
 
   const recalc = (fromQtyRate = false) => {
     const qty = Number(document.getElementById('ep-qty').value || 0);
@@ -208,20 +369,22 @@ export function openSalesEntryModal({ onSaved } = {}) {
         </div>
         <div class="col-md-4">
           <label class="filter-label">Invoice Date *</label>
-          <input name="billDate" type="date" class="filter-control w-100" value="${today}" required />
+          <input name="billDate" id="es-bdate" type="date" class="filter-control w-100" value="${today}" required />
         </div>
         <div class="col-md-4">
           <label class="filter-label">Due Date</label>
-          <input name="dueDate" type="date" class="filter-control w-100" />
+          <input name="dueDate" id="es-ddate" type="date" class="filter-control w-100" />
         </div>
 
         <div class="col-md-4">
-          <label class="filter-label">Customer / Party Name *</label>
-          <input name="partyName" class="filter-control w-100" placeholder="e.g. Siddharth Apparels Pvt. Ltd." required />
+          <label class="filter-label">Customer / Party Name * <span class="text-secondary fw-normal">(Type to suggest)</span></label>
+          <input name="partyName" id="es-party" class="filter-control w-100" placeholder="Type name or short code..." autocomplete="off" required />
+          <input type="hidden" name="partyState" id="es-party-state" />
+          <div id="es-party-hint" class="mt-1 text-secondary" style="font-size:11px;display:none;"></div>
         </div>
         <div class="col-md-4">
-          <label class="filter-label">Buyer GSTIN (B2B / GSTR-1)</label>
-          <input name="partyGstin" class="filter-control w-100 text-uppercase" maxlength="15" placeholder="27AAACS..." />
+          <label class="filter-label">Buyer GSTIN (Auto-filled from Party)</label>
+          <input name="partyGstin" id="es-gstin" class="filter-control w-100 text-uppercase" maxlength="15" placeholder="Auto-filled or enter 27AAACS..." />
         </div>
         <div class="col-md-4">
           <label class="filter-label">Fabric / Yarn Quality *</label>
@@ -279,6 +442,14 @@ export function openSalesEntryModal({ onSaved } = {}) {
   });
 
   bindCompanyFirmSelect('es-comp', 'es-firm', firms);
+  attachPartyAutocomplete({
+    inputId: 'es-party',
+    gstinId: 'es-gstin',
+    stateId: 'es-party-state',
+    billDateId: 'es-bdate',
+    dueDateId: 'es-ddate',
+    hintId: 'es-party-hint'
+  });
 
   const recalc = (fromQtyRate = false) => {
     const qty = Number(document.getElementById('es-qty').value || 0);
@@ -351,15 +522,21 @@ export function openProductionEntryModal({ onSaved } = {}) {
           <input name="logDate" type="date" class="filter-control w-100" value="${today}" required />
         </div>
         <div class="col-md-4">
-          <label class="filter-label">Machine / Loom Code *</label>
-          <input name="machineCode" class="filter-control w-100 text-uppercase" placeholder="e.g. AJ-01" required />
+          <label class="filter-label">Machine / Loom No * <span class="text-secondary fw-normal">(Select or type)</span></label>
+          <input name="machineCode" id="epr-machine-code" list="epr-machine-list" class="filter-control w-100 text-uppercase" placeholder="e.g. 1, 2, 3 or AJ-01" autocomplete="off" required />
+          <datalist id="epr-machine-list"></datalist>
         </div>
         <div class="col-md-4">
           <label class="filter-label">Machine Type</label>
-          <select name="machineType" class="filter-control w-100">
+          <select name="machineType" id="epr-machine-type" class="filter-control w-100">
             <option>Airjet Loom</option>
             <option>Rapier Loom</option>
             <option>Waterjet Loom</option>
+            <option>Power Loom</option>
+            <option>TFO / Twister</option>
+            <option>Warping Machine</option>
+            <option>Sizing Machine</option>
+            <option>Dyeing Machine</option>
             <option>Stenter Machine</option>
             <option>Digital Printer</option>
             <option>Ring Frame</option>
@@ -381,7 +558,7 @@ export function openProductionEntryModal({ onSaved } = {}) {
         </div>
         <div class="col-md-3">
           <label class="filter-label">Unit</label>
-          <select name="unit" class="filter-control w-100">
+          <select name="unit" id="epr-unit" class="filter-control w-100">
             <option>Mtrs</option>
             <option>Kgs</option>
             <option>Pcs</option>
@@ -409,6 +586,42 @@ export function openProductionEntryModal({ onSaved } = {}) {
   });
 
   bindCompanyFirmSelect('epr-comp', 'epr-firm', firms);
+
+  let masterMachines = [];
+  apiFetch(`/api/accounting/machines?${getQueryString()}`).then((list) => {
+    masterMachines = Array.isArray(list) ? list : [];
+    const refreshMachineDatalist = () => {
+      const cid = document.getElementById('epr-comp')?.value || '';
+      const fid = document.getElementById('epr-firm')?.value || '';
+      const expanded = cid ? expandSelectedCompanyIds([cid]) : [];
+      const filtered = masterMachines.filter((m) => {
+        if (expanded.length > 0 && !expanded.includes(m.companyId)) return false;
+        if (fid && m.firmId && m.firmId !== fid) return false;
+        return m.status !== 'Inactive';
+      });
+      const dl = document.getElementById('epr-machine-list');
+      if (dl) {
+        dl.innerHTML = filtered.map((m) => `<option value="${esc(m.machineNo)}">${esc(m.machineType)}${m.firmName ? ` · ${esc(m.firmName)}` : ''}</option>`).join('');
+      }
+    };
+    refreshMachineDatalist();
+    document.getElementById('epr-comp')?.addEventListener('change', refreshMachineDatalist);
+    document.getElementById('epr-firm')?.addEventListener('change', refreshMachineDatalist);
+    document.getElementById('epr-machine-code')?.addEventListener('input', (e) => {
+      const code = e.target.value.trim().toUpperCase();
+      const cid = document.getElementById('epr-comp')?.value || '';
+      const hit = masterMachines.find((m) => m.machineNo.toUpperCase() === code && (!cid || m.companyId === cid))
+        || masterMachines.find((m) => m.machineNo.toUpperCase() === code);
+      if (hit) {
+        if (hit.machineType) document.getElementById('epr-machine-type').value = hit.machineType;
+        if (hit.unit) document.getElementById('epr-unit').value = hit.unit;
+        if (Number(hit.targetQty) > 0) {
+          document.getElementById('epr-target').value = hit.targetQty;
+          calcEff();
+        }
+      }
+    });
+  }).catch(() => {});
 
   const calcEff = () => {
     const t = Number(document.getElementById('epr-target').value || 0);

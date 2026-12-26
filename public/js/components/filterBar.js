@@ -1,42 +1,43 @@
-import { state, expandSelectedCompanyIds } from '../api.js';
+import { state, getScopedCompanies, getScopedFirms } from '../api.js';
 import { esc, refreshIcons } from '../formatters.js';
 
 export function renderFilterBar(container, { onApply, extraHtml = '' } = {}) {
   if (!container) return;
 
-  const companies = state.meta.companies || [];
-  const expandedCompIds = expandSelectedCompanyIds(state.filters.companyIds);
-  const availableFirms = expandedCompIds.length > 0
-    ? state.meta.firms.filter((f) => expandedCompIds.includes(f.company_id))
-    : state.meta.firms;
+  const companies = getScopedCompanies();
+  const availableFirms = getScopedFirms();
+  const isCompanyLocked = state.filters.companyIds.length > 0;
+  const isFirmLocked = state.filters.firmIds.length > 0;
 
-  const compLabel = state.filters.companyIds.length === 0
+  const compLabel = !isCompanyLocked
     ? `All Companies (${companies.length})`
-    : state.filters.companyIds.length === 1
-      ? (companies.find((c) => c.id === state.filters.companyIds[0])?.name || '1 Company')
-      : `${state.filters.companyIds.length} Companies Selected`;
+    : companies.length === 1
+      ? companies[0].name
+      : `${companies.length} Groups/Cos`;
 
-  const firmLabel = state.filters.firmIds.length === 0
-    ? `All Firms (${availableFirms.length})`
-    : `${state.filters.firmIds.length} Firms Selected`;
+  const firmLabel = isFirmLocked
+    ? (availableFirms.length === 1 ? availableFirms[0].name : `${availableFirms.length} Firms`)
+    : `All Firms (${availableFirms.length})`;
 
   container.innerHTML = `
     <div class="filter-bar">
       <div class="filter-group">
-        <span class="filter-label">Companies</span>
+        <span class="filter-label">${isCompanyLocked ? 'Active Group / Co (Use Switch)' : 'Companies'}</span>
         <div class="multi-select-wrap" id="ms-companies">
-          <button type="button" class="multi-select-btn" id="ms-companies-btn">
+          <button type="button" class="multi-select-btn" id="ms-companies-btn" ${isCompanyLocked ? 'disabled title="Use Switch button to change Group / Company"' : ''}>
             <span class="text-truncate">${esc(compLabel)}</span>
-            <i data-lucide="chevron-down" class="icon-14 text-secondary"></i>
+            <i data-lucide="${isCompanyLocked ? 'lock' : 'chevron-down'}" class="icon-14 text-secondary"></i>
           </button>
           <div class="multi-select-menu" id="ms-companies-menu">
-            <label class="multi-select-option border-bottom mb-1 pb-2">
-              <input type="checkbox" id="ms-companies-all" ${state.filters.companyIds.length === 0 ? 'checked' : ''} />
-              <strong>All Companies</strong>
-            </label>
+            ${!isCompanyLocked ? `
+              <label class="multi-select-option border-bottom mb-1 pb-2">
+                <input type="checkbox" id="ms-companies-all" ${state.filters.companyIds.length === 0 ? 'checked' : ''} />
+                <strong>All Companies</strong>
+              </label>
+            ` : ''}
             ${companies.map((c) => `
               <label class="multi-select-option">
-                <input type="checkbox" class="ms-comp-cb" value="${esc(c.id)}" ${state.filters.companyIds.includes(c.id) ? 'checked' : ''} />
+                <input type="checkbox" class="ms-comp-cb" value="${esc(c.id)}" ${state.filters.companyIds.includes(c.id) || isCompanyLocked ? 'checked' : ''} ${isCompanyLocked ? 'disabled' : ''} />
                 <span>${esc(c.name)}</span>
               </label>
             `).join('')}
@@ -45,20 +46,22 @@ export function renderFilterBar(container, { onApply, extraHtml = '' } = {}) {
       </div>
 
       <div class="filter-group">
-        <span class="filter-label">Firms / Units</span>
+        <span class="filter-label">${isFirmLocked ? 'Active Firm (Use Switch)' : 'Firms / Units'}</span>
         <div class="multi-select-wrap" id="ms-firms">
-          <button type="button" class="multi-select-btn" id="ms-firms-btn">
+          <button type="button" class="multi-select-btn" id="ms-firms-btn" ${isFirmLocked ? 'disabled title="Use Switch button to change Firm"' : ''}>
             <span class="text-truncate">${esc(firmLabel)}</span>
-            <i data-lucide="chevron-down" class="icon-14 text-secondary"></i>
+            <i data-lucide="${isFirmLocked ? 'lock' : 'chevron-down'}" class="icon-14 text-secondary"></i>
           </button>
           <div class="multi-select-menu" id="ms-firms-menu">
-            <label class="multi-select-option border-bottom mb-1 pb-2">
-              <input type="checkbox" id="ms-firms-all" ${state.filters.firmIds.length === 0 ? 'checked' : ''} />
-              <strong>All Firms</strong>
-            </label>
+            ${!isFirmLocked ? `
+              <label class="multi-select-option border-bottom mb-1 pb-2">
+                <input type="checkbox" id="ms-firms-all" ${state.filters.firmIds.length === 0 ? 'checked' : ''} />
+                <strong>All Firms</strong>
+              </label>
+            ` : ''}
             ${availableFirms.map((f) => `
               <label class="multi-select-option">
-                <input type="checkbox" class="ms-firm-cb" value="${esc(f.id)}" ${state.filters.firmIds.includes(f.id) ? 'checked' : ''} />
+                <input type="checkbox" class="ms-firm-cb" value="${esc(f.id)}" ${state.filters.firmIds.includes(f.id) || isFirmLocked ? 'checked' : ''} ${isFirmLocked ? 'disabled' : ''} />
                 <span>${esc(f.name)}</span>
               </label>
             `).join('')}
@@ -124,15 +127,18 @@ export function renderFilterBar(container, { onApply, extraHtml = '' } = {}) {
   // Company checkboxes
   const compAll = container.querySelector('#ms-companies-all');
   const compCbs = container.querySelectorAll('.ms-comp-cb');
-  compAll.addEventListener('change', () => {
-    if (compAll.checked) {
-      state.filters.companyIds = [];
-      state.filters.firmIds = [];
-      onApply();
-    }
-  });
+  if (compAll) {
+    compAll.addEventListener('change', () => {
+      if (compAll.checked) {
+        state.filters.companyIds = [];
+        state.filters.firmIds = [];
+        onApply();
+      }
+    });
+  }
   compCbs.forEach((cb) => {
     cb.addEventListener('change', () => {
+      if (isCompanyLocked) return;
       const selected = [...compCbs].filter((x) => x.checked).map((x) => x.value);
       state.filters.companyIds = selected;
       state.filters.firmIds = [];
@@ -143,14 +149,17 @@ export function renderFilterBar(container, { onApply, extraHtml = '' } = {}) {
   // Firm checkboxes
   const firmAll = container.querySelector('#ms-firms-all');
   const firmCbs = container.querySelectorAll('.ms-firm-cb');
-  firmAll.addEventListener('change', () => {
-    if (firmAll.checked) {
-      state.filters.firmIds = [];
-      onApply();
-    }
-  });
+  if (firmAll) {
+    firmAll.addEventListener('change', () => {
+      if (firmAll.checked) {
+        state.filters.firmIds = [];
+        onApply();
+      }
+    });
+  }
   firmCbs.forEach((cb) => {
     cb.addEventListener('change', () => {
+      if (isFirmLocked) return;
       const selected = [...firmCbs].filter((x) => x.checked).map((x) => x.value);
       state.filters.firmIds = selected;
       onApply();
@@ -175,7 +184,7 @@ export function renderFilterBar(container, { onApply, extraHtml = '' } = {}) {
   });
 
   container.querySelector('#fb-reset').addEventListener('click', () => {
-    state.filters = { companyIds: [], firmIds: [], fy: '2026-27', startDate: '', endDate: '' };
+    state.filters = { ...state.filters, fy: state.filters.fy || '2026-27', startDate: '', endDate: '' };
     onApply();
   });
 

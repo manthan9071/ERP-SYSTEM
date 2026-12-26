@@ -38,13 +38,62 @@ async function resolveFinancialYear(tx, dateStr) {
   return fy;
 }
 
-async function resolveParty(tx, companyId, partyName, partyType) {
+async function resolveParty(tx, companyId, partyName, partyType, partyGstin, partyState) {
   const cleanName = String(partyName || '').trim();
-  let party = await tx.party.findUnique({ where: { companyId_name: { companyId, name: cleanName } } });
+  const key = cleanName.toLowerCase();
+  const allParties = await tx.party.findMany({ where: { companyId } });
+  let party = allParties.find((p) =>
+    String(p.name || '').trim().toLowerCase() === key
+    || (p.shortCode && String(p.shortCode).trim().toLowerCase() === key)
+  );
   if (!party) {
-    party = await tx.party.create({ data: { companyId, name: cleanName, partyType } });
+    // Also check if party exists under parent Main Company
+    const comp = await tx.company.findUnique({ where: { id: companyId } });
+    if (comp?.parentCompanyId) {
+      const parentParties = await tx.party.findMany({ where: { companyId: comp.parentCompanyId } });
+      party = parentParties.find((p) =>
+        String(p.name || '').trim().toLowerCase() === key
+        || (p.shortCode && String(p.shortCode).trim().toLowerCase() === key)
+      );
+    }
+  }
+  const cleanGst = partyGstin ? String(partyGstin).trim().toUpperCase() : null;
+  const derivedState = partyState || (cleanGst ? GST_STATES[cleanGst.slice(0, 2)] : null) || null;
+  if (!party) {
+    party = await tx.party.create({
+      data: {
+        companyId,
+        name: cleanName,
+        partyType,
+        gstin: cleanGst,
+        state: derivedState,
+        stateCode: cleanGst ? cleanGst.slice(0, 2) : null,
+        pan: cleanGst && cleanGst.length >= 12 ? cleanGst.slice(2, 12) : null
+      }
+    });
+  } else if ((cleanGst && !party.gstin) || (derivedState && !party.state)) {
+    party = await tx.party.update({
+      where: { id: party.id },
+      data: {
+        gstin: party.gstin || cleanGst,
+        state: party.state || derivedState,
+        stateCode: party.stateCode || (cleanGst ? cleanGst.slice(0, 2) : null)
+      }
+    });
   }
   return party;
+}
+
+function resolveDueDateAndStatus({ billDate, dueDate, party, pending, partialAmt }) {
+  const bDate = new Date(`${billDate}T00:00:00Z`);
+  let dDate = dueDate ? new Date(`${dueDate}T00:00:00Z`) : null;
+  if (!dDate) {
+    const dueDays = Number(party?.dueDays ?? party?.creditDays ?? 0);
+    dDate = new Date(bDate.getTime());
+    if (dueDays > 0) dDate.setUTCDate(dDate.getUTCDate() + dueDays);
+  }
+  const status = pending <= 0.5 ? 'Paid' : (dDate < new Date() ? 'Overdue' : (partialAmt > 0 ? 'Partial' : 'Pending'));
+  return { bDate, dDate, status };
 }
 
 async function resolveCompanyAndFirm(tx, companyId, firmId) {
@@ -86,15 +135,14 @@ router.post('/purchase', requireAuth, requireModuleAccess('purchase', 'editor'),
     const paid = Number(paidAmount || 0);
     const pending = Math.max(0, calcTotal - paid);
 
-    const bDate = new Date(`${billDate}T00:00:00Z`);
-    const dDate = dueDate ? new Date(`${dueDate}T00:00:00Z`) : bDate;
-    const status = pending <= 0.5 ? 'Paid' : (dDate < new Date() ? 'Overdue' : (paid > 0 ? 'Partial' : 'Pending'));
-
     const created = await db.$transaction(async (tx) => {
       const fy = await resolveFinancialYear(tx, billDate);
-      const party = await resolveParty(tx, cid, partyName, 'Supplier');
+      const party = await resolveParty(tx, cid, partyName, 'Supplier', partyGstin, partyState);
+      const { bDate, dDate, status } = resolveDueDateAndStatus({ billDate, dueDate, party, pending, partialAmt: paid });
       const firm = fid ? await tx.firm.findUnique({ where: { id: fid } }) : null;
-      const split = computeGstSplit({ firm, partyGstin: partyGstin || party.gstin, partyState: partyState || party.state, gstAmount: calcGst, gstRate: gstPct });
+      const effGstin = partyGstin ? String(partyGstin).trim().toUpperCase() : (party.gstin || null);
+      const effState = partyState || party.state || (effGstin ? GST_STATES[effGstin.slice(0, 2)] : null) || null;
+      const split = computeGstSplit({ firm, partyGstin: effGstin, partyState: effState, gstAmount: calcGst, gstRate: gstPct });
       const bill = await tx.purchaseBill.create({
         data: {
           companyId: cid,
@@ -105,8 +153,8 @@ router.post('/purchase', requireAuth, requireModuleAccess('purchase', 'editor'),
           billDate: bDate,
           dueDate: dDate,
           partyName: party.name,
-          partyGstin: partyGstin ? String(partyGstin).trim().toUpperCase() : (party.gstin || null),
-          partyState: partyState || party.state || null,
+          partyGstin: effGstin,
+          partyState: effState,
           hsnCode: hsnCode || '5208',
           supplyType: split.supplyType,
           gstRate: split.gstRate,
@@ -225,15 +273,14 @@ router.post('/sales', requireAuth, requireModuleAccess('sales', 'editor'), async
     const received = Number(receivedAmount || 0);
     const pending = Math.max(0, calcTotal - received);
 
-    const bDate = new Date(`${billDate}T00:00:00Z`);
-    const dDate = dueDate ? new Date(`${dueDate}T00:00:00Z`) : bDate;
-    const status = pending <= 0.5 ? 'Paid' : (dDate < new Date() ? 'Overdue' : (received > 0 ? 'Partial' : 'Pending'));
-
     const created = await db.$transaction(async (tx) => {
       const fy = await resolveFinancialYear(tx, billDate);
-      const party = await resolveParty(tx, cid, partyName, 'Customer');
+      const party = await resolveParty(tx, cid, partyName, 'Customer', partyGstin, partyState);
+      const { bDate, dDate, status } = resolveDueDateAndStatus({ billDate, dueDate, party, pending, partialAmt: received });
       const firm = fid ? await tx.firm.findUnique({ where: { id: fid } }) : null;
-      const split = computeGstSplit({ firm, partyGstin: partyGstin || party.gstin, partyState: partyState || party.state, gstAmount: calcGst, gstRate: gstPct });
+      const effGstin = partyGstin ? String(partyGstin).trim().toUpperCase() : (party.gstin || null);
+      const effState = partyState || party.state || (effGstin ? GST_STATES[effGstin.slice(0, 2)] : null) || null;
+      const split = computeGstSplit({ firm, partyGstin: effGstin, partyState: effState, gstAmount: calcGst, gstRate: gstPct });
       const bill = await tx.salesBill.create({
         data: {
           companyId: cid,
@@ -244,8 +291,8 @@ router.post('/sales', requireAuth, requireModuleAccess('sales', 'editor'), async
           billDate: bDate,
           dueDate: dDate,
           partyName: party.name,
-          partyGstin: partyGstin ? String(partyGstin).trim().toUpperCase() : (party.gstin || null),
-          partyState: partyState || party.state || null,
+          partyGstin: effGstin,
+          partyState: effState,
           hsnCode: hsnCode || '5407',
           supplyType: split.supplyType,
           gstRate: split.gstRate,

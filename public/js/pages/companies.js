@@ -1,13 +1,24 @@
-import { apiFetch, state, refreshMeta, showToast, canEditModule } from '../api.js';
+import { apiFetch, state, refreshMeta, showToast, canEditModule, getScopedCompanies, getScopedFirms } from '../api.js';
 import { statusBadge, esc, refreshIcons } from '../formatters.js';
 import { renderDataTable } from '../components/dataTable.js';
 import { openModal, closeModal } from '../components/modal.js';
 
 export async function renderCompaniesPage(container, { onMetaUpdated }) {
   async function load() {
-    const { companies, firms } = await apiFetch('/api/companies');
-    const compMap = Object.fromEntries(companies.map((c) => [c.id, c]));
-    const firmMap = Object.fromEntries(firms.map((f) => [f.id, f]));
+    const raw = await apiFetch('/api/companies');
+    const scopedCompIds = new Set(getScopedCompanies().map((c) => c.id));
+    const scopedFirmIds = new Set(getScopedFirms().map((f) => f.id));
+    const isIsolated = state.filters.companyIds.length > 0 || state.filters.firmIds.length > 0;
+
+    const companies = isIsolated
+      ? raw.companies.filter((c) => scopedCompIds.has(c.id))
+      : raw.companies;
+    const firms = isIsolated
+      ? raw.firms.filter((f) => scopedFirmIds.has(f.id))
+      : raw.firms;
+
+    const compMap = Object.fromEntries(raw.companies.map((c) => [c.id, c]));
+    const firmMap = Object.fromEntries(raw.firms.map((f) => [f.id, f]));
     const canCreateCompany = state.auth.isMainAdmin || state.auth.loginType === 'Owner' || canEditModule('companies');
     const canCreateFirm = state.auth.isMainAdmin || canEditModule('companies');
 
@@ -283,7 +294,7 @@ export async function renderCompaniesPage(container, { onMetaUpdated }) {
       const mainSel = document.getElementById('ef-main-co');
       const grpSel = document.getElementById('ef-group-co');
       mainSel.addEventListener('change', () => {
-        const opts = groupsForMain(mainSel.value);
+        const opts = modalGroupsForMain(mainSel.value);
         grpSel.innerHTML = opts.map((g) => `<option value="${esc(g.id)}">${esc(g.name)} (${esc(g.code)})</option>`).join('');
       });
 
@@ -648,6 +659,15 @@ export async function renderCompaniesPage(container, { onMetaUpdated }) {
       }
 
       const defaultMainId = mainCompanies[0]?.id || companies[0]?.id;
+      const modalMainOpts = mainCompanies.length > 0
+        ? mainCompanies
+        : companies.map((c) => (c.parentCompanyId && compMap[c.parentCompanyId] ? compMap[c.parentCompanyId] : c));
+      const uniqueMainOpts = [...new Map(modalMainOpts.map((m) => [m.id, m])).values()];
+      const resolvedDefaultMainId = uniqueMainOpts[0]?.id || defaultMainId;
+      const modalGroupsForMain = (mid) => {
+        const children = companies.filter((c) => c.parentCompanyId === mid);
+        return children.length > 0 ? children : companies;
+      };
 
       openModal({
         title: 'Add Firm (GST-Registered Entity)',
@@ -657,13 +677,13 @@ export async function renderCompaniesPage(container, { onMetaUpdated }) {
             <div class="col-md-6">
               <label class="filter-label">Main Company *</label>
               <select id="nf-main-co" class="filter-control w-100">
-                ${mainCompanies.map((c) => `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.code)})</option>`).join('')}
+                ${uniqueMainOpts.map((c) => `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.code)})</option>`).join('')}
               </select>
             </div>
             <div class="col-md-6">
               <label class="filter-label">Group (or Direct Main Company) *</label>
               <select name="company_id" id="nf-group-co" class="filter-control w-100" required>
-                ${groupsForMain(defaultMainId).map((g) => `<option value="${esc(g.id)}">${esc(g.name)} (${esc(g.code)})</option>`).join('')}
+                ${modalGroupsForMain(resolvedDefaultMainId).map((g) => `<option value="${esc(g.id)}">${esc(g.name)} (${esc(g.code)})</option>`).join('')}
               </select>
             </div>
 
@@ -724,7 +744,7 @@ export async function renderCompaniesPage(container, { onMetaUpdated }) {
       const mainSel = document.getElementById('nf-main-co');
       const grpSel = document.getElementById('nf-group-co');
       mainSel.addEventListener('change', () => {
-        const opts = groupsForMain(mainSel.value);
+        const opts = modalGroupsForMain(mainSel.value);
         grpSel.innerHTML = opts.map((g) => `<option value="${esc(g.id)}">${esc(g.name)} (${esc(g.code)})</option>`).join('');
       });
 

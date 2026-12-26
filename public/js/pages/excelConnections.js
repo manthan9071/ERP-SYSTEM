@@ -1,4 +1,4 @@
-import { apiFetch, state, refreshMeta, showToast } from '../api.js';
+import { apiFetch, state, refreshMeta, showToast, getScopedCompanies, getScopedFirms } from '../api.js';
 import { formatDateTime, formatNumber, statusBadge, esc, refreshIcons } from '../formatters.js';
 import { openModal } from '../components/modal.js';
 
@@ -13,7 +13,13 @@ const CATEGORIES = [
 
 export async function renderExcelConnectionsPage(container, { onNavigate, onMetaUpdated }) {
   async function load() {
-    const connections = await apiFetch('/api/excel');
+    const allConnections = await apiFetch('/api/excel');
+    const scopedCompIds = new Set(getScopedCompanies().map((c) => c.id));
+    const scopedFirmIds = new Set(getScopedFirms().map((f) => f.id));
+    const isIsolated = state.filters.companyIds.length > 0 || state.filters.firmIds.length > 0;
+    const connections = isIsolated
+      ? allConnections.filter((c) => scopedCompIds.has(c.company_id) && (!c.firm_id || state.filters.firmIds.length === 0 || scopedFirmIds.has(c.firm_id)))
+      : allConnections;
     const isDemo = state.meta.dataMode === 'demo';
 
     container.innerHTML = `
@@ -192,8 +198,8 @@ export async function renderExcelConnectionsPage(container, { onNavigate, onMeta
   }
 
   function openExcelWizard() {
-    const companies = state.meta.companies || [];
-    const firms = state.meta.firms || [];
+    const companies = getScopedCompanies();
+    const firms = getScopedFirms();
     const isDemo = state.meta.dataMode === 'demo';
 
     let step = 1; // 1: Choose Source & Company, 2: Worksheet & Column Mapping, 3: Preview & Import

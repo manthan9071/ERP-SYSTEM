@@ -1,4 +1,4 @@
-import { NAV_SECTIONS, state, refreshMeta, apiFetch, showToast, setUnauthorizedHandler, canViewModule } from './api.js';
+import { getFlatNavItems, state, refreshMeta, apiFetch, showToast, setUnauthorizedHandler, canViewModule, getScopedCompanies } from './api.js';
 import { esc, refreshIcons } from './formatters.js';
 import { renderSidebar } from './components/sidebar.js';
 import { renderHeader } from './components/header.js';
@@ -6,6 +6,8 @@ import { disposeAllCharts } from './components/chartWrapper.js';
 import { openModal, closeModal } from './components/modal.js';
 
 import { renderOverviewPage } from './pages/overview.js';
+import { renderPartyMasterPage } from './pages/partyMaster.js';
+import { renderMachineMasterPage } from './pages/machineMaster.js';
 import { renderPurchasePage } from './pages/purchase.js';
 import { renderSalesPage } from './pages/sales.js';
 import { renderVouchersPage } from './pages/vouchers.js';
@@ -29,6 +31,8 @@ import { renderSettingsPage } from './pages/settings.js';
 
 const PAGE_RENDERERS = {
   dashboard: renderOverviewPage,
+  'party-master': renderPartyMasterPage,
+  'machine-master': renderMachineMasterPage,
   purchase: renderPurchasePage,
   sales: renderSalesPage,
   vouchers: renderVouchersPage,
@@ -63,8 +67,8 @@ function openGlobalSearch() {
   }
 
   const allItems = [
-    ...NAV_SECTIONS.flatMap((s) => s.items.map((i) => ({ type: 'Page', label: i.label, sub: s.label, target: i.id }))),
-    ...(state.meta.companies || []).map((c) => ({ type: 'Company', label: c.name, sub: `${c.code} · ${c.city}`, companyId: c.id }))
+    ...getFlatNavItems().map((i) => ({ type: 'Page', label: i.label, sub: i.sectionLabel, target: i.id })),
+    ...getScopedCompanies().map((c) => ({ type: 'Company', label: c.name, sub: `${c.code} · ${c.city}`, companyId: c.id }))
   ];
 
   function renderResults(q = '') {
@@ -337,10 +341,16 @@ async function navigateTo(pageId) {
   if (!PAGE_RENDERERS[pageId]) pageId = 'dashboard';
 
   // Enforce hidden-module protection in UI navigation as well
-  const navItem = NAV_SECTIONS.flatMap((s) => s.items).find((i) => i.id === pageId);
+  const navItems = getFlatNavItems();
+  const navItem = navItems.find((i) => i.id === pageId);
   if (navItem && !canViewModule(navItem.moduleKey)) {
-    const firstAllowed = NAV_SECTIONS.flatMap((s) => s.items).find((i) => canViewModule(i.moduleKey));
+    const firstAllowed = navItems.find((i) => canViewModule(i.moduleKey));
     if (firstAllowed) pageId = firstAllowed.id;
+  }
+  const activeNav = navItems.find((i) => i.id === pageId);
+  if (activeNav?.parentId) {
+    if (!state.openSidebarGroups) state.openSidebarGroups = {};
+    state.openSidebarGroups[activeNav.parentId] = true;
   }
 
   state.currentPage = pageId;
@@ -385,11 +395,16 @@ function openScopeSelectorModal() {
 
   const mainCompanies = allCompanies.filter((c) => !c.parentCompanyId || c.companyType === 'MainCompany');
 
+  const currComp = state.filters.companyIds.length === 1
+    ? allCompanies.find((c) => c.id === state.filters.companyIds[0])
+    : null;
   let step = 1;
-  let chosenMain = mainCompanies.length === 1 ? mainCompanies[0].id : 'ALL';
+  let chosenMain = currComp
+    ? (currComp.parentCompanyId || currComp.id)
+    : (mainCompanies.length === 1 ? mainCompanies[0].id : 'ALL');
   let chosenFy = state.filters.fy || fyList[0] || '2026-27';
-  let chosenGroup = 'ALL';
-  let chosenFirm = 'ALL';
+  let chosenGroup = currComp && currComp.parentCompanyId ? currComp.id : 'ALL';
+  let chosenFirm = state.filters.firmIds.length === 1 ? state.filters.firmIds[0] : 'ALL';
 
   const modal = openModal({
     title: 'Open Workspace — Step-by-Step Selection',

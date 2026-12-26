@@ -1,11 +1,9 @@
-import { NAV_SECTIONS, state, expandSelectedCompanyIds } from '../api.js';
+import { getFlatNavItems, state, getScopedCompanies, getScopedFirms } from '../api.js';
 import { esc, formatDateTime, refreshIcons } from '../formatters.js';
 
 function getPageMeta(pageId) {
-  for (const sec of NAV_SECTIONS) {
-    const found = sec.items.find((i) => i.id === pageId);
-    if (found) return { section: sec.label, title: found.label };
-  }
+  const found = getFlatNavItems().find((i) => i.id === pageId);
+  if (found) return { section: found.sectionLabel || 'ANALYTICS', title: found.label };
   return { section: 'OVERVIEW', title: 'Dashboard' };
 }
 
@@ -14,11 +12,11 @@ export function renderHeader({ onNavigate, onFilterChange, onToggleSidebar, onOp
   if (!el) return;
 
   const { section, title } = getPageMeta(state.currentPage);
-  const selectedCompany = state.filters.companyIds.length === 1 ? state.filters.companyIds[0] : 'ALL';
-  const expandedCompIds = expandSelectedCompanyIds(state.filters.companyIds);
-  const availableFirms = expandedCompIds.length > 0
-    ? (state.meta.firms || []).filter((f) => expandedCompIds.includes(f.company_id))
-    : (state.meta.firms || []);
+  const scopedCompanies = getScopedCompanies();
+  const availableFirms = getScopedFirms();
+  const isCompanyLocked = state.filters.companyIds.length > 0;
+  const isFirmLocked = state.filters.firmIds.length > 0;
+  const selectedCompany = state.filters.companyIds.length === 1 ? state.filters.companyIds[0] : (scopedCompanies.length === 1 && isCompanyLocked ? scopedCompanies[0].id : 'ALL');
   const selectedFirm = state.filters.firmIds.length === 1 ? state.filters.firmIds[0] : 'ALL';
   const notifications = state.meta.notifications || [];
   const dbModeLabel = state.meta.dbStatus?.prismaActive ? 'PostgreSQL + Prisma' : 'Local Prisma Store';
@@ -56,18 +54,18 @@ export function renderHeader({ onNavigate, onFilterChange, onToggleSidebar, onOp
         <span>Live Excel</span>
       </button>
 
-      <select id="header-company-select" class="header-select header-select-company-desktop" aria-label="Global Company Selector">
-        <option value="ALL" ${selectedCompany === 'ALL' ? 'selected' : ''}>All Companies (${state.meta.companies.length})</option>
-        ${state.meta.companies.map((c) => {
+      <select id="header-company-select" class="header-select header-select-company-desktop" aria-label="Global Company Selector" ${isCompanyLocked ? 'disabled title="Active workspace is locked to this Company / Group. Use the Switch button to change."' : ''}>
+        ${!isCompanyLocked ? `<option value="ALL" ${selectedCompany === 'ALL' ? 'selected' : ''}>All Companies (${scopedCompanies.length})</option>` : ''}
+        ${scopedCompanies.map((c) => {
           const prefix = c.companyType === 'Group' ? '[Group] ' : c.companyType === 'SubCompany' ? '↳ ' : '';
-          return `<option value="${esc(c.id)}" ${selectedCompany === c.id ? 'selected' : ''}>${esc(prefix + c.name)}</option>`;
+          return `<option value="${esc(c.id)}" ${selectedCompany === c.id || isCompanyLocked ? 'selected' : ''}>${esc(prefix + c.name)}</option>`;
         }).join('')}
       </select>
 
-      <select id="header-firm-select" class="header-select header-select-company-desktop" aria-label="Global Firm Selector">
-        <option value="ALL" ${selectedFirm === 'ALL' ? 'selected' : ''}>All Firms (${availableFirms.length})</option>
+      <select id="header-firm-select" class="header-select header-select-company-desktop" aria-label="Global Firm Selector" ${isFirmLocked ? 'disabled title="Active workspace is locked to this Firm. Use the Switch button to change."' : ''}>
+        ${!isFirmLocked ? `<option value="ALL" ${selectedFirm === 'ALL' ? 'selected' : ''}>All Firms (${availableFirms.length})</option>` : ''}
         ${availableFirms.map((f) => `
-          <option value="${esc(f.id)}" ${selectedFirm === f.id ? 'selected' : ''}>${esc(f.name)}</option>
+          <option value="${esc(f.id)}" ${selectedFirm === f.id || isFirmLocked ? 'selected' : ''}>${esc(f.name)}</option>
         `).join('')}
       </select>
 

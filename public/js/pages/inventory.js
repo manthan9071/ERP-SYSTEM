@@ -1,4 +1,4 @@
-import { apiFetch, getQueryString, state, canEditModule, showToast, expandSelectedCompanyIds } from '../api.js';
+import { apiFetch, getQueryString, state, canEditModule, showToast, expandSelectedCompanyIds, getScopedCompanies, getScopedFirms } from '../api.js';
 import { formatINR, formatNumber, esc, refreshIcons } from '../formatters.js';
 import { renderFilterBar } from '../components/filterBar.js';
 import { renderKpiCard } from '../components/kpiCard.js';
@@ -59,8 +59,8 @@ export async function renderInventoryPage(container, { onFilterApplied }) {
   }
 
   document.getElementById('btn-add-opening-stock')?.addEventListener('click', () => {
-    const companies = state.meta.companies || [];
-    const firms = state.meta.firms || [];
+    const companies = getScopedCompanies();
+    const firms = getScopedFirms();
     if (companies.length === 0) { showToast('Create a Company first.', 'warning'); return; }
     const selComp = state.filters.companyIds.length === 1 ? state.filters.companyIds[0] : companies[0].id;
     const firmsFor = (cid) => firms.filter((f) => expandSelectedCompanyIds([cid]).includes(f.company_id));

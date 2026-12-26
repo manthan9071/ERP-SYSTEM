@@ -8,10 +8,19 @@ export const NAV_SECTIONS = [
   {
     label: 'ANALYTICS',
     items: [
+      {
+        id: 'master-group',
+        label: 'Master',
+        icon: 'layers',
+        children: [
+          { id: 'party-master', moduleKey: 'ledger', label: 'Party Master', icon: 'user-check' },
+          { id: 'machine-master', moduleKey: 'production', label: 'Machine Master', icon: 'cpu' }
+        ]
+      },
       { id: 'purchase', moduleKey: 'purchase', label: 'Purchase Analysis', icon: 'shopping-bag' },
       { id: 'sales', moduleKey: 'sales', label: 'Sales Analysis', icon: 'trending-up' },
       { id: 'vouchers', moduleKey: 'vouchers', label: 'Vouchers & Expenses', icon: 'wallet' },
-      { id: 'ledger', moduleKey: 'ledger', label: 'Party Ledger & Statements', icon: 'book-open' },
+      { id: 'ledger', moduleKey: 'ledger', label: 'Ledger Statements', icon: 'book-open' },
       { id: 'outstanding', moduleKey: 'outstanding', label: 'Party Outstanding', icon: 'receipt' },
       { id: 'gst', moduleKey: 'gst', label: 'GST & Returns (GSTR-1/3B)', icon: 'file-check-2' },
       { id: 'inventory', moduleKey: 'inventory', label: 'Inventory & Stock', icon: 'boxes' },
@@ -42,8 +51,26 @@ export const NAV_SECTIONS = [
   }
 ];
 
+export function getFlatNavItems() {
+  const flat = [];
+  for (const sec of NAV_SECTIONS) {
+    for (const item of sec.items) {
+      if (Array.isArray(item.children) && item.children.length > 0) {
+        for (const child of item.children) {
+          flat.push({ ...child, sectionLabel: `${sec.label} · ${item.label}`, parentId: item.id, parentLabel: item.label });
+        }
+      } else {
+        flat.push({ ...item, sectionLabel: sec.label });
+      }
+    }
+  }
+  return flat;
+}
+
 export const state = {
   currentPage: 'dashboard',
+  selectedLedgerParty: '',
+  openSidebarGroups: { 'master-group': true },
   sidebarCollapsed: false,
   mobileMenuOpen: false,
   auth: {
@@ -158,6 +185,48 @@ export function expandSelectedCompanyIds(selectedIds = []) {
     for (const childId of (byParent[id] || [])) queue.push(childId);
   }
   return [...result];
+}
+
+export function getScopedCompanies() {
+  const all = state.meta.companies || [];
+  if (state.filters.companyIds.length > 0) {
+    const expanded = new Set(expandSelectedCompanyIds(state.filters.companyIds));
+    return all.filter((c) => expanded.has(c.id));
+  }
+  if (state.filters.firmIds.length > 0) {
+    const firmCompIds = new Set(
+      (state.meta.firms || [])
+        .filter((f) => state.filters.firmIds.includes(f.id))
+        .map((f) => f.company_id)
+    );
+    return all.filter((c) => firmCompIds.has(c.id));
+  }
+  return all;
+}
+
+export function getScopedFirms() {
+  const all = state.meta.firms || [];
+  if (state.filters.firmIds.length > 0) {
+    return all.filter((f) => state.filters.firmIds.includes(f.id));
+  }
+  if (state.filters.companyIds.length > 0) {
+    const expanded = new Set(expandSelectedCompanyIds(state.filters.companyIds));
+    return all.filter((f) => expanded.has(f.company_id));
+  }
+  return all;
+}
+
+export function getScopeLabel() {
+  const comps = getScopedCompanies();
+  const firms = getScopedFirms();
+  if (state.filters.firmIds.length === 1 && firms[0]) {
+    const grp = (state.meta.companies || []).find((c) => c.id === firms[0].company_id);
+    return grp ? `${grp.name} · ${firms[0].name}` : firms[0].name;
+  }
+  if (state.filters.companyIds.length === 1 && comps[0]) {
+    return comps[0].name;
+  }
+  return `${comps.length} Companies Active`;
 }
 
 export async function refreshMeta() {

@@ -1,9 +1,10 @@
-import { apiFetch, getQueryString, state, canEditModule, showToast, expandSelectedCompanyIds } from '../api.js';
+import { apiFetch, getQueryString, state, canEditModule, showToast, expandSelectedCompanyIds, getScopedCompanies, getScopedFirms } from '../api.js';
 import { formatINR, formatDate, statusBadge, esc, refreshIcons } from '../formatters.js';
 import { renderFilterBar } from '../components/filterBar.js';
 import { renderKpiCard } from '../components/kpiCard.js';
 import { renderDataTable } from '../components/dataTable.js';
 import { openModal, closeModal } from '../components/modal.js';
+import { attachPartyAutocomplete } from '../components/entryModals.js';
 
 export async function renderVouchersPage(container, { onFilterApplied }) {
   const canEdit = canEditModule('vouchers');
@@ -97,8 +98,8 @@ export async function renderVouchersPage(container, { onFilterApplied }) {
   }
 
   document.getElementById('btn-add-voucher')?.addEventListener('click', () => {
-    const companies = state.meta.companies || [];
-    const firms = state.meta.firms || [];
+    const companies = getScopedCompanies();
+    const firms = getScopedFirms();
     if (companies.length === 0) {
       showToast('Create a Company & Firm first.', 'warning');
       return;
@@ -149,8 +150,9 @@ export async function renderVouchersPage(container, { onFilterApplied }) {
           </div>
 
           <div class="col-md-6">
-            <label class="filter-label">Party Name (for Receipt / Payment / Notes)</label>
-            <input name="partyName" class="filter-control w-100" placeholder="e.g. Siddharth Apparels" />
+            <label class="filter-label">Party Name (Type to suggest)</label>
+            <input name="partyName" id="nv-party" class="filter-control w-100" placeholder="Type name or short code..." autocomplete="off" />
+            <div id="nv-party-hint" class="mt-1 text-secondary" style="font-size:11px;display:none;"></div>
           </div>
           <div class="col-md-6">
             <label class="filter-label">Expense / Account Head</label>
@@ -210,6 +212,8 @@ export async function renderVouchersPage(container, { onFilterApplied }) {
         <button type="submit" form="form-new-voucher" class="btn-enterprise btn-enterprise-primary">Save Voucher</button>
       `
     });
+
+    attachPartyAutocomplete({ inputId: 'nv-party', hintId: 'nv-party-hint' });
 
     document.getElementById('nv-comp').addEventListener('change', (e) => {
       const list = firmsFor(e.target.value);

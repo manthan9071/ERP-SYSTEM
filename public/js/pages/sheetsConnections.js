@@ -1,4 +1,4 @@
-import { apiFetch, state, showToast } from '../api.js';
+import { apiFetch, state, showToast, getScopedCompanies, getScopedFirms } from '../api.js';
 import { formatDateTime, formatNumber, statusBadge, esc, refreshIcons } from '../formatters.js';
 import { openModal } from '../components/modal.js';
 
@@ -17,7 +17,13 @@ const WORKFLOW_STEPS = [
 
 export async function renderSheetsConnectionsPage(container, { onNavigate }) {
   async function load() {
-    const connections = await apiFetch('/api/sheets');
+    const allConnections = await apiFetch('/api/sheets');
+    const scopedCompIds = new Set(getScopedCompanies().map((c) => c.id));
+    const scopedFirmIds = new Set(getScopedFirms().map((f) => f.id));
+    const isIsolated = state.filters.companyIds.length > 0 || state.filters.firmIds.length > 0;
+    const connections = isIsolated
+      ? allConnections.filter((c) => scopedCompIds.has(c.company_id) && (!c.firm_id || state.filters.firmIds.length === 0 || scopedFirmIds.has(c.firm_id)))
+      : allConnections;
     const connectedAccounts = [...new Set(connections.map((c) => c.google_account))];
 
     container.innerHTML = `
@@ -147,8 +153,8 @@ export async function renderSheetsConnectionsPage(container, { onNavigate }) {
 
   function openConnectionWizard() {
     let step = 1;
-    const companies = state.meta.companies || [];
-    const firms = state.meta.firms || [];
+    const companies = getScopedCompanies();
+    const firms = getScopedFirms();
     const wizard = {
       companyId: companies[0]?.id || '',
       firmId: '',

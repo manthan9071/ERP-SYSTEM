@@ -1,4 +1,4 @@
-import { NAV_SECTIONS, state, canViewModule } from '../api.js';
+import { NAV_SECTIONS, state, canViewModule, getScopeLabel } from '../api.js';
 import { esc, refreshIcons } from '../formatters.js';
 
 export function renderSidebar(onNavigate, onToggleCollapse) {
@@ -7,8 +7,57 @@ export function renderSidebar(onNavigate, onToggleCollapse) {
 
   const visibleSections = NAV_SECTIONS.map((sec) => ({
     ...sec,
-    items: sec.items.filter((item) => canViewModule(item.moduleKey))
+    items: sec.items
+      .map((item) => {
+        if (Array.isArray(item.children)) {
+          const visibleChildren = item.children.filter((c) => canViewModule(c.moduleKey));
+          if (visibleChildren.length === 0) return null;
+          return { ...item, children: visibleChildren };
+        }
+        return canViewModule(item.moduleKey) ? item : null;
+      })
+      .filter(Boolean)
   })).filter((sec) => sec.items.length > 0);
+
+  const renderNavItem = (item) => {
+    if (Array.isArray(item.children) && item.children.length > 0) {
+      const hasActiveChild = item.children.some((c) => c.id === state.currentPage);
+      const isOpen = Boolean(state.openSidebarGroups?.[item.id]) || hasActiveChild;
+      return `
+        <div class="nav-group">
+          <button type="button"
+            class="nav-item-btn ${hasActiveChild ? 'active' : ''} ${isOpen ? 'group-open' : ''}"
+            data-group-toggle="${esc(item.id)}"
+            title="${esc(item.label)}">
+            <i data-lucide="${esc(item.icon)}"></i>
+            <span class="nav-item-label">${esc(item.label)}</span>
+            <i data-lucide="chevron-down" class="nav-group-chevron"></i>
+          </button>
+          <div class="nav-sublist" style="display:${isOpen ? 'flex' : 'none'};">
+            ${item.children.map((child) => `
+              <button type="button"
+                class="nav-item-btn nav-subitem-btn ${state.currentPage === child.id ? 'active' : ''}"
+                data-nav-id="${esc(child.id)}"
+                title="${esc(child.label)}">
+                <i data-lucide="${esc(child.icon)}"></i>
+                <span class="nav-item-label">${esc(child.label)}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <button type="button"
+        class="nav-item-btn ${state.currentPage === item.id ? 'active' : ''}"
+        data-nav-id="${esc(item.id)}"
+        title="${esc(item.label)}">
+        <i data-lucide="${esc(item.icon)}"></i>
+        <span class="nav-item-label">${esc(item.label)}</span>
+      </button>
+    `;
+  };
 
   el.innerHTML = `
     <div class="sidebar-brand">
@@ -33,24 +82,30 @@ export function renderSidebar(onNavigate, onToggleCollapse) {
       ${visibleSections.map((sec) => `
         <div class="nav-section">
           <div class="nav-section-label">${esc(sec.label)}</div>
-          ${sec.items.map((item) => `
-            <button type="button"
-              class="nav-item-btn ${state.currentPage === item.id ? 'active' : ''}"
-              data-nav-id="${esc(item.id)}"
-              title="${esc(item.label)}">
-              <i data-lucide="${esc(item.icon)}"></i>
-              <span class="nav-item-label">${esc(item.label)}</span>
-            </button>
-          `).join('')}
+          ${sec.items.map(renderNavItem).join('')}
         </div>
       `).join('')}
     </nav>
 
     <div class="sidebar-footer">
-      <span class="text-truncate">${esc(state.meta.companies.length || 0)} Companies Active</span>
+      <span class="text-truncate" title="${esc(getScopeLabel())}">${esc(getScopeLabel())}</span>
       <span class="ent-badge badge-neutral" style="font-size:10.5px;">${esc(state.auth.loginType || 'MainAdmin')}</span>
     </div>
   `;
+
+  el.querySelectorAll('[data-group-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const gid = btn.dataset.groupToggle;
+      if (!state.openSidebarGroups) state.openSidebarGroups = {};
+      if (state.sidebarCollapsed) {
+        state.openSidebarGroups[gid] = true;
+        onToggleCollapse();
+        return;
+      }
+      state.openSidebarGroups[gid] = !state.openSidebarGroups[gid];
+      renderSidebar(onNavigate, onToggleCollapse);
+    });
+  });
 
   el.querySelectorAll('[data-nav-id]').forEach((btn) => {
     btn.addEventListener('click', () => onNavigate(btn.dataset.navId));

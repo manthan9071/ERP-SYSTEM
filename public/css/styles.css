@@ -217,6 +217,37 @@ html, body {
   padding: 9px;
 }
 
+.nav-group-chevron {
+  margin-left: auto;
+  width: 14px !important;
+  height: 14px !important;
+  color: var(--text-secondary);
+  transition: transform 0.15s ease;
+}
+
+.nav-item-btn.group-open .nav-group-chevron {
+  transform: rotate(180deg);
+}
+
+.nav-sublist {
+  margin: 2px 0 6px 18px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-subitem-btn {
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+
+.app-shell.sidebar-collapsed .nav-group-chevron,
+.app-shell.sidebar-collapsed .nav-sublist {
+  display: none;
+}
+
 .sidebar-footer {
   padding: 12px 14px;
   border-top: 1px solid var(--border-color);

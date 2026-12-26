@@ -732,6 +732,7 @@ module.exports = {
   getPayrollData,
   getComparisonData,
   parseFilters,
+  expandGroupCompanyIds,
   loadBaseDatasets,
   filterByDateAndScope,
   mapPurchaseToTx,

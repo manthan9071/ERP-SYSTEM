@@ -3,35 +3,42 @@ import { formatINR, formatDate, esc, refreshIcons } from '../formatters.js';
 import { renderFilterBar } from '../components/filterBar.js';
 import { renderKpiCard } from '../components/kpiCard.js';
 import { renderDataTable } from '../components/dataTable.js';
-import { openModal, closeModal } from '../components/modal.js';
+import { openPartyMasterModal } from './partyMaster.js';
 
-export async function renderLedgerPage(container, { onFilterApplied }) {
+export async function renderLedgerPage(container, { onNavigate, onFilterApplied }) {
   let parties = [];
-  let selectedPartyName = '';
+  let selectedPartyName = state.selectedLedgerParty || '';
+  state.selectedLedgerParty = '';
+  const canEdit = canEditModule('ledger');
 
   container.innerHTML = `
     <div class="page-header">
       <div>
-        <h1 class="page-title">Party Ledger &amp; Statements</h1>
-        <p class="page-subtitle">Party Master with GSTIN, chronological Dr/Cr ledger statement, and printable/Excel exports.</p>
+        <h1 class="page-title">Ledger Statements</h1>
+        <p class="page-subtitle">Chronological party-wise Debit / Credit ledger statement, running balance, and Excel / Print exports.</p>
       </div>
       <div class="d-flex flex-wrap gap-2 no-print">
-        ${canEditModule('ledger') ? `
-          <button type="button" class="btn-enterprise" id="btn-add-party">
-            <i data-lucide="user-plus" class="icon-14"></i> Add / Edit Party
-          </button>
-        ` : ''}
-        <button type="button" class="btn-enterprise" id="btn-print-ledger"><i data-lucide="printer" class="icon-14"></i> Print Statement</button>
-        <button type="button" class="btn-enterprise btn-enterprise-primary" id="btn-export-ledger"><i data-lucide="download" class="icon-14"></i> Export Excel</button>
+        <button type="button" class="btn-enterprise" id="btn-goto-party-master">
+          <i data-lucide="user-check" class="icon-14"></i> Open Party Master
+        </button>
+        <button type="button" class="btn-enterprise" id="btn-print-ledger">
+          <i data-lucide="printer" class="icon-14"></i> Print Statement
+        </button>
+        <button type="button" class="btn-enterprise btn-enterprise-primary" id="btn-export-ledger">
+          <i data-lucide="download" class="icon-14"></i> Export Excel
+        </button>
       </div>
     </div>
 
     <div id="led-filter-bar"></div>
 
-    <div class="filter-bar mb-3">
+    <div class="filter-bar mb-3 no-print">
       <div class="filter-group flex-grow-1">
-        <span class="filter-label">Select Party for Statement</span>
-        <select id="led-party-select" class="filter-control w-100" style="max-width:380px;"></select>
+        <span class="filter-label">Select Party Account</span>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <select id="led-party-select" class="filter-control" style="min-width:280px;max-width:420px;"></select>
+          ${canEdit ? `<button type="button" class="btn-enterprise" id="btn-edit-selected-party">Edit Party Details</button>` : ''}
+        </div>
       </div>
       <div id="led-party-info" class="ms-auto text-secondary" style="font-size:12.5px;"></div>
     </div>
@@ -41,16 +48,22 @@ export async function renderLedgerPage(container, { onFilterApplied }) {
   `;
 
   async function loadStatement() {
+    const infoEl = document.getElementById('led-party-info');
     if (!selectedPartyName) {
+      infoEl.innerHTML = '';
       document.getElementById('led-kpis').innerHTML = '';
-      document.getElementById('led-statement-table').innerHTML = '<div class="ent-card text-secondary">No parties recorded yet. Add a Party or create a Purchase/Sales entry to view statements.</div>';
+      document.getElementById('led-statement-table').innerHTML = '<div class="ent-card text-secondary">No parties recorded yet. Add an account in <strong>Master → Party Master</strong> or create a Purchase/Sales entry.</div>';
       return;
     }
 
     const stmt = await apiFetch(`/api/accounting/ledger?${getQueryString({ partyName: selectedPartyName })}`);
     const p = stmt.party || {};
-    document.getElementById('led-party-info').innerHTML = `
-      <strong>${esc(p.name || selectedPartyName)}</strong> · Type: ${esc(p.partyType || 'Party')} · GSTIN: <code>${esc(p.gstin || 'Unregistered')}</code>
+    infoEl.innerHTML = `
+      <strong>${esc(p.name || selectedPartyName)}</strong>
+      ${p.shortCode ? ` <span class="ent-badge badge-neutral ms-1">${esc(p.shortCode)}</span>` : ''}
+      · Head: <strong>${esc(p.head || p.partyType || 'Party')}</strong>
+      · GSTIN: <code>${esc(p.gstin || 'Unregistered')}</code>
+      ${p.dueDays ? ` · Due: ${esc(p.dueDays)}d` : ''}
     `;
 
     document.getElementById('led-kpis').innerHTML = [
@@ -92,7 +105,7 @@ export async function renderLedgerPage(container, { onFilterApplied }) {
     }
     sel.innerHTML = parties.length === 0
       ? '<option value="">No parties available</option>'
-      : parties.map((p) => `<option value="${esc(p.name)}" ${p.name === selectedPartyName ? 'selected' : ''}>${esc(p.name)} (${esc(p.partyType)})</option>`).join('');
+      : parties.map((p) => `<option value="${esc(p.name)}" ${p.name === selectedPartyName ? 'selected' : ''}>${esc(p.name)}${p.shortCode ? ` [${esc(p.shortCode)}]` : ''} (${esc(p.head || p.partyType)})</option>`).join('');
 
     await loadStatement();
   }
@@ -102,114 +115,20 @@ export async function renderLedgerPage(container, { onFilterApplied }) {
     loadStatement();
   });
 
+  document.getElementById('btn-goto-party-master').addEventListener('click', () => onNavigate('party-master'));
+  document.getElementById('btn-edit-selected-party')?.addEventListener('click', () => {
+    const party = parties.find((p) => p.name === selectedPartyName);
+    if (!party) { showToast('Select a party first.', 'warning'); return; }
+    openPartyMasterModal({
+      existingParty: party,
+      onSaved: (saved) => { selectedPartyName = saved.name; loadAll(); }
+    });
+  });
+
   document.getElementById('btn-print-ledger').addEventListener('click', () => window.print());
   document.getElementById('btn-export-ledger').addEventListener('click', () => {
     if (!selectedPartyName) return;
     window.location.href = `/api/accounting/ledger/export?${getQueryString({ partyName: selectedPartyName })}`;
-  });
-
-  document.getElementById('btn-add-party')?.addEventListener('click', () => {
-    const companies = state.meta.companies || [];
-    if (companies.length === 0) { showToast('Create a Company first.', 'warning'); return; }
-    const selComp = state.filters.companyIds.length === 1 ? state.filters.companyIds[0] : companies[0].id;
-
-    openModal({
-      title: 'Add / Update Party Master',
-      size: 'modal-lg',
-      bodyHtml: `
-        <form id="form-party-master" class="row g-3">
-          <div class="col-md-6">
-            <label class="filter-label">Company / Group *</label>
-            <select name="companyId" class="filter-control w-100" required>
-              ${companies.map((c) => `<option value="${esc(c.id)}" ${c.id === selComp ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="col-md-6">
-            <label class="filter-label">Party Type</label>
-            <select name="partyType" class="filter-control w-100">
-              <option value="Both">Both (Customer &amp; Supplier)</option>
-              <option value="Customer">Customer (Buyer)</option>
-              <option value="Supplier">Supplier (Vendor)</option>
-            </select>
-          </div>
-          <div class="col-12">
-            <label class="filter-label">Party GSTIN (Optional — click Check to auto-fill Name &amp; State)</label>
-            <div class="d-flex gap-2">
-              <input name="gstin" id="pm-gstin" class="filter-control flex-grow-1 text-uppercase" maxlength="15" placeholder="24AABCM..." />
-              <button type="button" class="btn-enterprise" id="pm-check-gst">Check GSTIN</button>
-            </div>
-            <div id="pm-gst-msg" class="mt-1" style="font-size:12px;display:none;"></div>
-          </div>
-          <div class="col-md-6">
-            <label class="filter-label">Party Name *</label>
-            <input name="name" id="pm-name" class="filter-control w-100" required />
-          </div>
-          <div class="col-md-3">
-            <label class="filter-label">State</label>
-            <input name="state" id="pm-state" class="filter-control w-100" placeholder="Gujarat" />
-          </div>
-          <div class="col-md-3">
-            <label class="filter-label">City</label>
-            <input name="city" id="pm-city" class="filter-control w-100" placeholder="Surat" />
-          </div>
-          <div class="col-md-4">
-            <label class="filter-label">Opening Balance (INR)</label>
-            <input name="openingBalance" type="number" step="0.01" class="filter-control w-100" value="0" />
-          </div>
-          <div class="col-md-2">
-            <label class="filter-label">Dr / Cr</label>
-            <select name="openingType" class="filter-control w-100">
-              <option value="Dr">Dr</option>
-              <option value="Cr">Cr</option>
-            </select>
-          </div>
-          <div class="col-md-3">
-            <label class="filter-label">Credit Days</label>
-            <input name="creditDays" type="number" class="filter-control w-100" value="45" />
-          </div>
-          <div class="col-md-3">
-            <label class="filter-label">Interest % p.a.</label>
-            <input name="interestRate" type="number" step="0.5" class="filter-control w-100" value="15" />
-          </div>
-        </form>
-      `,
-      footerHtml: `
-        <button type="button" class="btn-enterprise" data-bs-dismiss="modal">Cancel</button>
-        <button type="submit" form="form-party-master" class="btn-enterprise btn-enterprise-primary">Save Party</button>
-      `
-    });
-
-    document.getElementById('pm-check-gst').addEventListener('click', async () => {
-      const g = document.getElementById('pm-gstin').value.trim();
-      const msg = document.getElementById('pm-gst-msg');
-      if (!g) return;
-      msg.style.display = 'block';
-      try {
-        const info = await apiFetch(`/api/gst/lookup/${encodeURIComponent(g)}`);
-        if (info.tradeName || info.legalName) document.getElementById('pm-name').value = info.tradeName || info.legalName;
-        if (info.state) document.getElementById('pm-state').value = info.state;
-        if (info.city) document.getElementById('pm-city').value = info.city;
-        msg.className = 'mt-1 text-success';
-        msg.textContent = info.message;
-      } catch (err) {
-        msg.className = 'mt-1 text-danger';
-        msg.textContent = err.message;
-      }
-    });
-
-    document.getElementById('form-party-master').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const payload = Object.fromEntries(new FormData(e.target));
-      try {
-        const saved = await apiFetch('/api/accounting/parties', { method: 'POST', body: JSON.stringify(payload) });
-        selectedPartyName = saved.name;
-        closeModal();
-        showToast('Party saved');
-        loadAll();
-      } catch (err) {
-        showToast(err.message, 'danger');
-      }
-    });
   });
 
   await loadAll();

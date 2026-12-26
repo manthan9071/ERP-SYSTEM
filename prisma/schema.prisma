@@ -45,6 +45,7 @@ model Company {
   employees         Employee[]
   payrollEntries    PayrollEntry[]
   auditLogs         AuditLog[]
+  machines          Machine[]
 
   @@map("companies")
 }
@@ -71,6 +72,7 @@ model Firm {
   salesBills        SalesBill[]
   productionEntries ProductionEntry[]
   employees         Employee[]
+  machines          Machine[]
 
   @@index([companyId])
   @@map("firms")
@@ -316,12 +318,39 @@ model Party {
   id           String   @id @default(uuid()) @db.Uuid
   companyId    String   @map("company_id") @db.Uuid
   name         String   @db.VarChar(160)
+  shortCode    String?  @map("short_code") @db.VarChar(40)
+  printName    String?  @map("print_name") @db.VarChar(160)
+  head         String?  @default("Both (Debtor & Creditor)") @db.VarChar(80)
   partyType    String   @default("Both") @map("party_type") @db.VarChar(30) // Customer, Supplier, Both
   gstin        String?  @db.VarChar(20)
+  pan          String?  @db.VarChar(20)
+  address      String?  @db.Text
+  pincode      String?  @db.VarChar(12)
   city         String?  @db.VarChar(80)
+  stateCode    String?  @map("state_code") @db.VarChar(5)
+  state        String?  @db.VarChar(80)
+  dueDays      Int      @default(45) @map("due_days")
   creditDays   Int      @default(45) @map("credit_days")
+  broker       String?  @db.VarChar(120)
+  tdsRate      Decimal  @default(0) @map("tds_rate") @db.Decimal(5, 2)
   interestRate Decimal  @default(15.0) @map("interest_rate") @db.Decimal(5, 2)
+  openingBalance Decimal @default(0) @map("opening_balance") @db.Decimal(14, 2)
+  openingType  String   @default("Dr") @map("opening_type") @db.VarChar(5)
+  whatsapp     String?  @db.VarChar(30)
+  mobile       String?  @db.VarChar(30)
   contactPhone String?  @map("contact_phone") @db.VarChar(30)
+  email        String?  @db.VarChar(120)
+  partyGroup   String?  @map("party_group") @db.VarChar(80)
+  subGroup     String?  @map("sub_group") @db.VarChar(80)
+  bankName     String?  @map("bank_name") @db.VarChar(120)
+  bankBranch   String?  @map("bank_branch") @db.VarChar(120)
+  bankIfsc     String?  @map("bank_ifsc") @db.VarChar(20)
+  bankAccountNo String? @map("bank_account_no") @db.VarChar(40)
+  bankUpiId    String?  @map("bank_upi_id") @db.VarChar(100)
+  msmeRegNo    String?  @map("msme_reg_no") @db.VarChar(40)
+  msmeType     String?  @map("msme_type") @db.VarChar(30)
+  msmeActivity String?  @map("msme_activity") @db.VarChar(40)
+  remark       String?  @db.Text
   createdAt    DateTime @default(now()) @map("created_at")
 
   company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -535,4 +564,26 @@ model AuditLog {
 
   @@index([companyId, createdAt])
   @@map("audit_logs")
+}
+
+// 23. Machine Master
+model Machine {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  firmId      String?  @map("firm_id") @db.Uuid
+  machineNo   String   @map("machine_no") @db.VarChar(40)
+  machineName String?  @map("machine_name") @db.VarChar(120)
+  machineType String   @default("Airjet Loom") @map("machine_type") @db.VarChar(60)
+  targetQty   Decimal  @default(0) @map("target_qty") @db.Decimal(12, 2)
+  unit        String   @default("Mtrs") @db.VarChar(20)
+  status      String   @default("Active") @db.VarChar(20)
+  remark      String?  @db.Text
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  firm    Firm?   @relation(fields: [firmId], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, machineNo])
+  @@index([companyId])
+  @@map("machines")
 }

@@ -69,9 +69,11 @@ function extractLiveFields(json) {
     : buildAddressString(addrObj);
   const city = addrObj.dst || addrObj.loc || addrObj.city || '';
   const state = addrObj.stcd || addrObj.state || '';
+  const pinMatch = String(address || '').match(/\b([1-9][0-9]{5})\b/);
+  const pincode = String(addrObj.pncd || addrObj.pincode || addrObj.pin || (pinMatch ? pinMatch[1] : '') || '').trim();
   const gstStatus = d.sts || d.status || 'Active';
 
-  return { legalName, tradeName, address, city, state, gstStatus };
+  return { legalName, tradeName, address, pincode, city, state, gstStatus };
 }
 
 async function lookupGstinDetails(rawGstin) {
@@ -99,6 +101,7 @@ async function lookupGstinDetails(rawGstin) {
     entityType,
     legalName: '',
     tradeName: '',
+    pincode: '',
     city: '',
     address: '',
     gstStatus: checksumValid ? 'Valid Format & Checksum' : 'Valid Format (Checksum mismatch)',
@@ -149,6 +152,7 @@ async function lookupGstinDetails(rawGstin) {
         legalName: live.legalName,
         tradeName: live.tradeName,
         address: live.address,
+        pincode: live.pincode || baseResult.pincode,
         city: live.city || baseResult.city,
         state: live.state || baseResult.state,
         gstStatus: live.gstStatus,

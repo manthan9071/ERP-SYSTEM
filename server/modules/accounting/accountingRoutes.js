@@ -30,21 +30,123 @@ function splitGstAmounts({ firm, partyGstin, partyState, gstAmount, gstRate }) {
   return { supplyType: 'IntraState', cgstAmount: half, sgstAmount: Number((gst - half).toFixed(2)), igstAmount: 0, gstRate: Number(gstRate || 5) };
 }
 
+function derivePartyTypeFromHead(head, explicitType) {
+  if (explicitType && ['Customer', 'Supplier', 'Both'].includes(explicitType)) return explicitType;
+  const h = String(head || '').toLowerCase();
+  if (h.includes('debtor') || h.includes('customer')) return 'Customer';
+  if (h.includes('creditor') || h.includes('supplier') || h.includes('vendor')) return 'Supplier';
+  return 'Both';
+}
+
+function normalizePartyPayload(body = {}) {
+  const cleanGstin = body.gstin ? String(body.gstin).trim().toUpperCase() : null;
+  const derivedStateCode = body.stateCode
+    ? String(body.stateCode).trim()
+    : (cleanGstin && cleanGstin.length >= 2 ? cleanGstin.slice(0, 2) : null);
+  const derivedState = body.state
+    ? String(body.state).trim()
+    : (derivedStateCode ? GST_STATES[derivedStateCode] || null : null);
+  const derivedPan = body.pan
+    ? String(body.pan).trim().toUpperCase()
+    : (cleanGstin && cleanGstin.length >= 12 ? cleanGstin.slice(2, 12) : null);
+  const name = String(body.name || '').trim();
+  const dueDaysNum = body.dueDays !== undefined && body.dueDays !== ''
+    ? Number(body.dueDays)
+    : (body.creditDays !== undefined && body.creditDays !== '' ? Number(body.creditDays) : 45);
+  const mobile = body.mobile || body.contactPhone || null;
+  const head = body.head || (body.partyType === 'Customer'
+    ? 'Sundry Debtors (Customer)'
+    : body.partyType === 'Supplier'
+      ? 'Sundry Creditors (Supplier)'
+      : 'Both (Debtor & Creditor)');
+
+  return {
+    name,
+    shortCode: body.shortCode ? String(body.shortCode).trim().toUpperCase() : null,
+    printName: body.printName ? String(body.printName).trim() : name,
+    head,
+    partyType: derivePartyTypeFromHead(head, body.partyType),
+    gstin: cleanGstin,
+    pan: derivedPan,
+    address: body.address ? String(body.address).trim() : null,
+    pincode: body.pincode ? String(body.pincode).trim() : null,
+    city: body.city ? String(body.city).trim() : null,
+    stateCode: derivedStateCode,
+    state: derivedState,
+    dueDays: dueDaysNum,
+    creditDays: dueDaysNum,
+    broker: body.broker ? String(body.broker).trim() : null,
+    tdsRate: Number(body.tdsRate || 0),
+    interestRate: Number(body.interestRate || 15),
+    openingBalance: Number(body.openingBalance || 0),
+    openingType: body.openingType === 'Cr' ? 'Cr' : 'Dr',
+    whatsapp: body.whatsapp ? String(body.whatsapp).trim() : null,
+    mobile: mobile ? String(mobile).trim() : null,
+    contactPhone: mobile ? String(mobile).trim() : null,
+    email: body.email ? String(body.email).trim() : null,
+    partyGroup: body.partyGroup ? String(body.partyGroup).trim() : null,
+    subGroup: body.subGroup ? String(body.subGroup).trim() : null,
+    bankName: body.bankName ? String(body.bankName).trim() : null,
+    bankBranch: body.bankBranch ? String(body.bankBranch).trim() : null,
+    bankIfsc: body.bankIfsc ? String(body.bankIfsc).trim().toUpperCase() : null,
+    bankAccountNo: body.bankAccountNo ? String(body.bankAccountNo).trim() : null,
+    bankUpiId: body.bankUpiId ? String(body.bankUpiId).trim() : null,
+    msmeRegNo: body.msmeRegNo ? String(body.msmeRegNo).trim().toUpperCase() : null,
+    msmeType: body.msmeType ? String(body.msmeType).trim() : null,
+    msmeActivity: body.msmeActivity ? String(body.msmeActivity).trim() : null,
+    remark: body.remark ? String(body.remark).trim() : null
+  };
+}
+
+function formatPartyRecord(p, compMap = {}) {
+  const due = Number(p.dueDays ?? p.creditDays ?? 45);
+  return {
+    ...p,
+    companyName: compMap[p.companyId]?.name || '',
+    shortCode: p.shortCode || '',
+    printName: p.printName || p.name,
+    head: p.head || (p.partyType === 'Customer'
+      ? 'Sundry Debtors (Customer)'
+      : p.partyType === 'Supplier'
+        ? 'Sundry Creditors (Supplier)'
+        : 'Both (Debtor & Creditor)'),
+    dueDays: due,
+    creditDays: due,
+    tdsRate: Number(p.tdsRate || 0),
+    interestRate: Number(p.interestRate || 15),
+    openingBalance: Number(p.openingBalance || 0),
+    openingType: p.openingType || 'Dr',
+    mobile: p.mobile || p.contactPhone || '',
+    stateCode: p.stateCode || (p.gstin ? String(p.gstin).slice(0, 2) : '')
+  };
+}
+
+function requireAnyPartyReader(req, res, next) {
+  if (
+    req.auth?.isMainAdmin
+    || req.auth?.isSuperAdmin
+    || ['ledger', 'purchase', 'sales', 'vouchers', 'outstanding'].some((m) => req.auth?.hasModuleAccess?.(m, 'viewer'))
+  ) {
+    return next();
+  }
+  return res.status(403).json({ error: 'Access denied to Party Master.' });
+}
+
 // 1. PARTY MASTER
-router.get('/parties', requireAuth, requireModuleAccess('ledger', 'viewer'), async (req, res) => {
+router.get('/parties', requireAuth, requireAnyPartyReader, async (req, res) => {
   const filters = analytics.parseFilters(req.query, req.auth, 'ledger');
   const ds = await analytics.loadBaseDatasets(filters, req.auth);
+  const q = String(req.query.q || '').trim().toLowerCase();
 
   const parties = ds.parties.filter((p) => {
     if (filters.companyIds.length > 0 && !filters.companyIds.includes(p.companyId)) return false;
+    if (q) {
+      const hay = `${p.name} ${p.shortCode || ''} ${p.printName || ''} ${p.gstin || ''} ${p.city || ''} ${p.mobile || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     return true;
-  }).map((p) => ({
-    ...p,
-    companyName: ds.compMap[p.companyId]?.name || '',
-    interestRate: Number(p.interestRate || 15),
-    openingBalance: Number(p.openingBalance || 0),
-    openingType: p.openingType || 'Dr'
-  }));
+  }).map((p) => formatPartyRecord(p, ds.compMap))
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   res.json(parties);
 });
@@ -52,41 +154,66 @@ router.get('/parties', requireAuth, requireModuleAccess('ledger', 'viewer'), asy
 router.post('/parties', requireAuth, requireModuleAccess('ledger', 'editor'), async (req, res) => {
   try {
     const db = getDb();
-    const { companyId, name, partyType, gstin, state, city, creditDays, interestRate, contactPhone, openingBalance, openingType } = req.body || {};
-    if (!companyId || !name) return res.status(400).json({ error: 'Company and Party Name are required.' });
+    const { companyId } = req.body || {};
+    const fields = normalizePartyPayload(req.body);
+    if (!companyId || !fields.name) return res.status(400).json({ error: 'Company and Party Name are required.' });
     if (!assertCompanyAccess(req, companyId, 'ledger', 'editor')) return res.status(403).json({ error: 'Access denied.' });
 
-    const cleanGstin = gstin ? String(gstin).trim().toUpperCase() : null;
-    const derivedState = state || (cleanGstin ? GST_STATES[cleanGstin.slice(0, 2)] : null) || null;
-
     const rec = await db.party.upsert({
-      where: { companyId_name: { companyId, name: String(name).trim() } },
-      create: {
-        companyId,
-        name: String(name).trim(),
-        partyType: partyType || 'Both',
-        gstin: cleanGstin,
-        state: derivedState,
-        city: city || null,
-        creditDays: Number(creditDays || 45),
-        interestRate: Number(interestRate || 15),
-        contactPhone: contactPhone || null,
-        openingBalance: Number(openingBalance || 0),
-        openingType: openingType === 'Cr' ? 'Cr' : 'Dr'
-      },
-      update: {
-        partyType: partyType || 'Both',
-        gstin: cleanGstin,
-        state: derivedState,
-        city: city || null,
-        creditDays: Number(creditDays || 45),
-        interestRate: Number(interestRate || 15),
-        contactPhone: contactPhone || null,
-        openingBalance: Number(openingBalance || 0),
-        openingType: openingType === 'Cr' ? 'Cr' : 'Dr'
-      }
+      where: { companyId_name: { companyId, name: fields.name } },
+      create: { companyId, ...fields },
+      update: fields
     });
-    res.status(201).json(rec);
+    res.status(201).json(formatPartyRecord(rec));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.put('/parties/:id', requireAuth, requireModuleAccess('ledger', 'editor'), async (req, res) => {
+  try {
+    const db = getDb();
+    const existing = await db.party.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: 'Party not found.' });
+    if (!assertCompanyAccess(req, existing.companyId, 'ledger', 'editor')) return res.status(403).json({ error: 'Access denied.' });
+
+    const nextCid = req.body?.companyId || existing.companyId;
+    if (nextCid !== existing.companyId && !assertCompanyAccess(req, nextCid, 'ledger', 'editor')) {
+      return res.status(403).json({ error: 'Access denied to target company.' });
+    }
+
+    const fields = normalizePartyPayload({ ...existing, ...req.body });
+    if (!fields.name) return res.status(400).json({ error: 'Party Name is required.' });
+
+    const updated = await db.party.update({
+      where: { id: existing.id },
+      data: { companyId: nextCid, ...fields }
+    });
+    res.json(formatPartyRecord(updated));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.delete('/parties/:id', requireAuth, requireModuleAccess('ledger', 'editor'), async (req, res) => {
+  try {
+    const db = getDb();
+    const existing = await db.party.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: 'Party not found.' });
+    if (!assertCompanyAccess(req, existing.companyId, 'ledger', 'editor')) return res.status(403).json({ error: 'Access denied.' });
+
+    const [pCount, sCount] = await Promise.all([
+      db.purchaseBill.count({ where: { partyId: existing.id, isDeleted: false } }),
+      db.salesBill.count({ where: { partyId: existing.id, isDeleted: false } })
+    ]);
+    if (pCount + sCount > 0) {
+      return res.status(400).json({
+        error: `Cannot delete "${existing.name}": linked to ${pCount} purchase bill(s) and ${sCount} sales invoice(s).`
+      });
+    }
+
+    await db.party.delete({ where: { id: existing.id } });
+    res.json({ ok: true });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -601,6 +728,187 @@ router.post('/inventory/opening', requireAuth, requireModuleAccess('inventory', 
     });
     markDataUpdated();
     res.status(201).json(rec);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// 6. MACHINE MASTER (Supports single add & fast 1, 2, 3... sequence add per Group/Firm)
+function requireAnyMachineReader(req, res, next) {
+  if (
+    req.auth?.isMainAdmin
+    || req.auth?.isSuperAdmin
+    || ['production', 'ledger', 'companies', 'dashboard'].some((m) => req.auth?.hasModuleAccess?.(m, 'viewer'))
+  ) {
+    return next();
+  }
+  return res.status(403).json({ error: 'Access denied to Machine Master.' });
+}
+
+router.get('/machines', requireAuth, requireAnyMachineReader, async (req, res) => {
+  const filters = analytics.parseFilters(req.query, req.auth, 'production');
+  const db = getDb();
+  const [rows, companies, firms] = await Promise.all([
+    db.machine.findMany(),
+    db.company.findMany(),
+    db.firm.findMany()
+  ]);
+
+  const compMap = Object.fromEntries(companies.map((c) => [c.id, c]));
+  const firmMap = Object.fromEntries(firms.map((f) => [f.id, f]));
+
+  const expandedIds = filters.companyIds.length > 0
+    ? analytics.expandGroupCompanyIds(
+        filters.companyIds,
+        companies,
+        req.auth.allowedCompanyIds || [],
+        req.auth.isMainAdmin || req.auth.isSuperAdmin
+      )
+    : (req.auth.isMainAdmin ? companies.map((c) => c.id) : req.auth.allowedCompanyIds);
+
+  const list = rows
+    .filter((m) => {
+      if (expandedIds.length > 0 && !expandedIds.includes(m.companyId)) return false;
+      if (filters.companyIds.length > 0 && expandedIds.length === 0) return false;
+      if (filters.firmIds.length > 0 && m.firmId && !filters.firmIds.includes(m.firmId)) return false;
+      return true;
+    })
+    .map((m) => ({
+      ...m,
+      companyName: compMap[m.companyId]?.name || '',
+      companyCode: compMap[m.companyId]?.code || '',
+      firmName: firmMap[m.firmId]?.name || '',
+      targetQty: Number(m.targetQty || 0)
+    }))
+    .sort((a, b) => {
+      const grpCmp = String(a.companyName).localeCompare(String(b.companyName));
+      if (grpCmp !== 0) return grpCmp;
+      return String(a.machineNo).localeCompare(String(b.machineNo), undefined, { numeric: true, sensitivity: 'base' });
+    });
+
+  res.json(list);
+});
+
+router.post('/machines', requireAuth, requireModuleAccess('production', 'editor'), async (req, res) => {
+  try {
+    const db = getDb();
+    const {
+      companyId, firmId, machineNo, machineName,
+      startNo, endNo, prefix,
+      machineType, targetQty, unit, status, remark
+    } = req.body || {};
+
+    if (!companyId) return res.status(400).json({ error: 'Company / Group is required.' });
+    if (!assertCompanyAccess(req, companyId, 'production', 'editor')) return res.status(403).json({ error: 'Access denied.' });
+
+    const cleanPrefix = String(prefix || '').trim().toUpperCase();
+    const candidates = [];
+
+    if (startNo !== undefined && startNo !== '' && endNo !== undefined && endNo !== '') {
+      const start = parseInt(startNo, 10);
+      const end = parseInt(endNo, 10);
+      if (Number.isNaN(start) || Number.isNaN(end) || start < 1 || end < start) {
+        return res.status(400).json({ error: 'Enter a valid range (e.g. From 1 to 12).' });
+      }
+      if (end - start + 1 > 500) {
+        return res.status(400).json({ error: 'Maximum 500 machines can be added in one batch.' });
+      }
+      for (let n = start; n <= end; n++) {
+        candidates.push(`${cleanPrefix}${n}`);
+      }
+    } else if (machineNo !== undefined && String(machineNo).trim() !== '') {
+      candidates.push(String(machineNo).trim().toUpperCase());
+    } else {
+      return res.status(400).json({ error: 'Provide either Machine Number or a From–To range (1, 2, 3...).' });
+    }
+
+    const existingRows = await db.machine.findMany({ where: { companyId } });
+    const existingSet = new Set(existingRows.map((r) => String(r.machineNo).trim().toUpperCase()));
+
+    const toCreate = candidates.filter((no) => !existingSet.has(no));
+    if (toCreate.length === 0) {
+      return res.status(400).json({ error: `Machine(s) ${candidates.slice(0, 5).join(', ')} already exist in this Group.` });
+    }
+
+    const created = await db.$transaction(async (tx) => {
+      const list = [];
+      for (const no of toCreate) {
+        const rec = await tx.machine.create({
+          data: {
+            companyId,
+            firmId: firmId || null,
+            machineNo: no,
+            machineName: toCreate.length === 1 && machineName ? String(machineName).trim() : `Machine ${no}`,
+            machineType: String(machineType || 'Airjet Loom').trim(),
+            targetQty: Number(targetQty || 0),
+            unit: String(unit || 'Mtrs').trim(),
+            status: ['Active', 'Inactive', 'Maintenance'].includes(status) ? status : 'Active',
+            remark: remark ? String(remark).trim() : null
+          }
+        });
+        list.push(rec);
+      }
+      return list;
+    });
+
+    res.status(201).json({
+      createdCount: created.length,
+      skippedCount: candidates.length - created.length,
+      machines: created
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.put('/machines/:id', requireAuth, requireModuleAccess('production', 'editor'), async (req, res) => {
+  try {
+    const db = getDb();
+    const existing = await db.machine.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: 'Machine not found.' });
+    if (!assertCompanyAccess(req, existing.companyId, 'production', 'editor')) return res.status(403).json({ error: 'Access denied.' });
+
+    const nextCid = req.body?.companyId || existing.companyId;
+    if (nextCid !== existing.companyId && !assertCompanyAccess(req, nextCid, 'production', 'editor')) {
+      return res.status(403).json({ error: 'Access denied to target Group.' });
+    }
+
+    const cleanNo = req.body?.machineNo ? String(req.body.machineNo).trim().toUpperCase() : existing.machineNo;
+    if (cleanNo !== existing.machineNo || nextCid !== existing.companyId) {
+      const sibling = (await db.machine.findMany({ where: { companyId: nextCid } }))
+        .find((m) => m.id !== existing.id && String(m.machineNo).toUpperCase() === cleanNo);
+      if (sibling) return res.status(400).json({ error: `Machine "${cleanNo}" already exists in the selected Group.` });
+    }
+
+    const updated = await db.machine.update({
+      where: { id: existing.id },
+      data: {
+        companyId: nextCid,
+        firmId: req.body?.firmId !== undefined ? (req.body.firmId || null) : existing.firmId,
+        machineNo: cleanNo,
+        machineName: req.body?.machineName !== undefined ? (String(req.body.machineName).trim() || `Machine ${cleanNo}`) : existing.machineName,
+        machineType: req.body?.machineType || existing.machineType,
+        targetQty: req.body?.targetQty !== undefined ? Number(req.body.targetQty || 0) : existing.targetQty,
+        unit: req.body?.unit || existing.unit,
+        status: ['Active', 'Inactive', 'Maintenance'].includes(req.body?.status) ? req.body.status : existing.status,
+        remark: req.body?.remark !== undefined ? (String(req.body.remark).trim() || null) : existing.remark
+      }
+    });
+    res.json(updated);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.delete('/machines/:id', requireAuth, requireModuleAccess('production', 'editor'), async (req, res) => {
+  try {
+    const db = getDb();
+    const existing = await db.machine.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: 'Machine not found.' });
+    if (!assertCompanyAccess(req, existing.companyId, 'production', 'editor')) return res.status(403).json({ error: 'Access denied.' });
+
+    await db.machine.delete({ where: { id: existing.id } });
+    res.json({ ok: true });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
